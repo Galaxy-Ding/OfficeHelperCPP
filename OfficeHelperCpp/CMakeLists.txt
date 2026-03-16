@@ -27,45 +27,31 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
+# Third-party deps (vcpkg manifest mode recommended).
+# Configure with: -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
+find_package(pugixml CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(unofficial-minizip CONFIG REQUIRED)
+find_package(ZLIB REQUIRED)
+
 # 绗笁鏂瑰簱锛堜娇鐢?vcpkg 鎴栨墜鍔ㄩ泦鎴愶級
 # 濡傛灉浣跨敤 vcpkg锛屽彇娑堟敞閲婁互涓嬭骞惰缃?CMAKE_TOOLCHAIN_FILE
-# find_package(pugixml REQUIRED)
-# find_package(nlohmann_json REQUIRED)
-# find_package(minizip REQUIRED)
 
 # 浣跨敤 vcpkg_installed 鐩綍涓嬬殑搴擄紙MSVC 浣跨敤 x64-windows triplet锛?
-set(OFFICEHELPER_VCPKG_TRIPLET "x64-windows")
-
-set(OFFICEHELPER_VCPKG_TRIPLET "${OFFICEHELPER_VCPKG_TRIPLET}" CACHE STRING "vcpkg triplet used under vcpkg_installed/")
-
-set(OFFICEHELPER_VCPKG_ROOT "${CMAKE_SOURCE_DIR}/vcpkg_installed/${OFFICEHELPER_VCPKG_TRIPLET}")
-set(OFFICEHELPER_VCPKG_LIB_DIR "${OFFICEHELPER_VCPKG_ROOT}/lib")
-set(OFFICEHELPER_VCPKG_LIB_DIR_DEBUG "${OFFICEHELPER_VCPKG_ROOT}/debug/lib")
-set(OFFICEHELPER_VCPKG_BIN_DIR "${OFFICEHELPER_VCPKG_ROOT}/bin")
-set(OFFICEHELPER_VCPKG_BIN_DIR_DEBUG "${OFFICEHELPER_VCPKG_ROOT}/debug/bin")
-
 function(officehelper_copy_vcpkg_runtime_dlls target_name)
-    # These executables depend on vcpkg-provided runtime DLLs at run time.
-    # Copy them next to the produced .exe so tests can be run without manual PATH tweaks.
-    add_custom_command(TARGET ${target_name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<IF:$<CONFIG:Debug>,${OFFICEHELPER_VCPKG_BIN_DIR_DEBUG}/pugixml.dll,${OFFICEHELPER_VCPKG_BIN_DIR}/pugixml.dll>"
-            "$<IF:$<CONFIG:Debug>,${OFFICEHELPER_VCPKG_BIN_DIR_DEBUG}/minizip.dll,${OFFICEHELPER_VCPKG_BIN_DIR}/minizip.dll>"
-            "$<IF:$<CONFIG:Debug>,${OFFICEHELPER_VCPKG_BIN_DIR_DEBUG}/zlibd1.dll,${OFFICEHELPER_VCPKG_BIN_DIR}/zlib1.dll>"
-            "$<TARGET_FILE_DIR:${target_name}>"
-        VERBATIM
-    )
+    # Copy runtime DLLs next to the produced .exe so tests can run without PATH tweaks.
+    if (WIN32)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_RUNTIME_DLLS:${target_name}>
+                $<TARGET_FILE_DIR:${target_name}>
+            COMMAND_EXPAND_LISTS
+            VERBATIM
+        )
+    endif()
 endfunction()
 
 # 鍖呭惈鐩綍
-include_directories(
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/third_party/pugixml/src
-    ${CMAKE_SOURCE_DIR}/third_party/nlohmann
-    ${CMAKE_SOURCE_DIR}/third_party/minizip
-    ${OFFICEHELPER_VCPKG_ROOT}/include
-    ${CMAKE_SOURCE_DIR}/vcpkg_installed/x64-windows/include
-)
 
 # 婧愭枃浠讹紙搴擄級
 file(GLOB_RECURSE LIB_SOURCES
@@ -96,6 +82,19 @@ add_library(OfficeHelperCpp STATIC
     ${LIB_HEADERS}
 )
 
+target_include_directories(OfficeHelperCpp
+    PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(OfficeHelperCpp
+    PUBLIC
+        pugixml::pugixml
+        nlohmann_json::nlohmann_json
+        unofficial::minizip::minizip
+        ZLIB::ZLIB
+)
+
 # Demo 鍙墽琛岀▼搴忥紙鐢ㄤ簬浠ｆ浛鍘?C# Program.cs 璋冭瘯鍏ュ彛锛?
 add_executable(OfficeHelperCppDemo
     src/demo_main.cpp
@@ -104,10 +103,7 @@ add_executable(OfficeHelperCppDemo
 target_link_libraries(OfficeHelperCppDemo
     OfficeHelperCpp
 )
-target_link_directories(OfficeHelperCppDemo PRIVATE
-    ${OFFICEHELPER_VCPKG_LIB_DIR}
-    ${OFFICEHELPER_VCPKG_LIB_DIR_DEBUG}
-)
+officehelper_copy_vcpkg_runtime_dlls(OfficeHelperCppDemo)
 
 # One-click Word runner (reads word_runner_config.json next to the exe)
 add_executable(OfficeHelperWordRunner
@@ -115,10 +111,6 @@ add_executable(OfficeHelperWordRunner
 )
 target_link_libraries(OfficeHelperWordRunner
     OfficeHelperCpp
-)
-target_link_directories(OfficeHelperWordRunner PRIVATE
-    ${OFFICEHELPER_VCPKG_LIB_DIR}
-    ${OFFICEHELPER_VCPKG_LIB_DIR_DEBUG}
 )
 officehelper_copy_vcpkg_runtime_dlls(OfficeHelperWordRunner)
 add_custom_command(TARGET OfficeHelperWordRunner POST_BUILD
@@ -135,25 +127,7 @@ add_executable(OfficeHelperWordDemo
 target_link_libraries(OfficeHelperWordDemo
     OfficeHelperCpp
 )
-target_link_directories(OfficeHelperWordDemo PRIVATE
-    ${OFFICEHELPER_VCPKG_LIB_DIR}
-    ${OFFICEHELPER_VCPKG_LIB_DIR_DEBUG}
-)
 officehelper_copy_vcpkg_runtime_dlls(OfficeHelperWordDemo)
-
-# vcpkg 绗笁鏂瑰簱锛堜粠鏈湴 vcpkg_installed/${OFFICEHELPER_VCPKG_TRIPLET} 鐩綍閾炬帴锛?
-# 鍛婅瘔閾炬帴鍣ㄥ幓 vcpkg 鐨?lib 鐩綍鏌ユ壘搴?
-link_directories(
-    ${OFFICEHELPER_VCPKG_LIB_DIR}
-    ${OFFICEHELPER_VCPKG_LIB_DIR_DEBUG}
-)
-
-# 绗笁鏂瑰簱閾炬帴锛圡SVC锛?
-target_link_libraries(OfficeHelperCpp
-    pugixml      # XML 瑙ｆ瀽锛坧ugixml.lib锛?
-    minizip      # ZIP 璇诲啓锛坢inizip.lib锛?
-    zlib         # 鍘嬬缉鍩虹搴擄紙zlib.lib锛?
-)
 
 # ========== 娴嬭瘯閰嶇疆 ==========
 # 浣跨敤鍚勬祴璇曟簮鐮佽嚜甯︾殑绠€鏄撴祴璇?main锛屾瘡涓祴璇曟枃浠剁敓鎴愪竴涓嫭绔嬪彲鎵ц鏂囦欢銆?

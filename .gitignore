@@ -22,12 +22,19 @@ build_*/
 .vs/
 **/.vs/
 *.suo
+*.wsuo
 *.user
 *.userosscache
 *.sln.docstates
 *.VC.db
 *.VC.VC.opendb
+*.VC.db-shm
+*.VC.db-wal
+*.sqlite-shm
+*.sqlite-wal
+*.slnx
 ipch/
+*.ipch
 
 # vcpkg (do not commit installed binaries)
 **/vcpkg_installed/
@@ -36,6 +43,7 @@ ipch/
 *.log
 *.dump
 *.dmp
+*.stackdump
 *.pyc
 __pycache__/
 **/__pycache__/

@@ -8,6 +8,62 @@
 namespace OfficeHelper {
 
 // ========== XML 文档创建辅助函数 ==========
+namespace {
+std::string MakeXmlnsAttrName(const std::string& prefix) {
+    if (prefix.empty()) {
+        return "xmlns";
+    }
+    return "xmlns:" + prefix;
+}
+
+// Find a namespace declaration in scope. Returns true if found; outUri is set to the declared URI.
+bool FindNamespaceDeclInScope(pugi::xml_node node, const std::string& prefix, std::string& outUri) {
+    outUri.clear();
+    if (!node) {
+        return false;
+    }
+
+    const std::string attrName = MakeXmlnsAttrName(prefix);
+    for (pugi::xml_node cur = node; cur; cur = cur.parent()) {
+        const pugi::xml_attribute attr = cur.attribute(attrName.c_str());
+        if (attr) {
+            outUri = attr.value();
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Ensure xmlns declaration exists (best-effort). Logs an error if an existing declaration conflicts.
+void EnsureNamespaceDeclared(pugi::xml_node node, const std::string& prefix, const std::string& uri) {
+    if (!node || uri.empty()) {
+        return;
+    }
+
+    std::string declaredUri;
+    if (FindNamespaceDeclInScope(node, prefix, declaredUri)) {
+        if (declaredUri != uri) {
+            Logger::LogError(
+                LogLayer::Utils,
+                "OpenXmlHelper",
+                "EnsureNamespaceDeclared",
+                "Namespace prefix '" + prefix + "' conflicts: declared='" + declaredUri + "', requested='" + uri + "'"
+            );
+        }
+        return;
+    }
+
+    // Prefer putting declarations on the document element to avoid scattering xmlns across nodes.
+    pugi::xml_node docRoot = node.root().first_child();
+    if (!docRoot) {
+        docRoot = node;
+    }
+
+    const std::string attrName = MakeXmlnsAttrName(prefix);
+    docRoot.append_attribute(attrName.c_str()).set_value(uri.c_str());
+}
+} // namespace
 
 std::unique_ptr<pugi::xml_document> OpenXmlHelper::CreateDocument(
     const std::string& rootElementName,
@@ -54,6 +110,10 @@ pugi::xml_node OpenXmlHelper::CreateElement(
     const std::string& namespaceUri,
     const std::string& namespacePrefix) {
     
+    // Best-effort: declare the namespace if requested and not already in scope.
+    // Note: pugixml does not interpret namespaces; we model them via prefixes + xmlns attributes.
+    EnsureNamespaceDeclared(parent, namespacePrefix, namespaceUri);
+
     std::string elementName = name;
     if (!namespacePrefix.empty()) {
         elementName = namespacePrefix + ":" + name;
@@ -75,6 +135,18 @@ pugi::xml_attribute OpenXmlHelper::CreateAttribute(
     const std::string& namespaceUri,
     const std::string& namespacePrefix) {
     
+    // Default namespace does not apply to attributes; only prefixed attributes are namespaced.
+    if (!namespacePrefix.empty()) {
+        EnsureNamespaceDeclared(node, namespacePrefix, namespaceUri);
+    } else if (!namespaceUri.empty()) {
+        Logger::LogError(
+            LogLayer::Utils,
+            "OpenXmlHelper",
+            "CreateAttribute",
+            "Ignoring namespaceUri for non-prefixed attribute '" + name + "'"
+        );
+    }
+
     std::string attrName = name;
     if (!namespacePrefix.empty()) {
         attrName = namespacePrefix + ":" + name;

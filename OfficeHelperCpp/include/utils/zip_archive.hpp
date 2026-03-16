@@ -83,15 +83,11 @@ public:
     bool TryReadBinaryFile(const std::string& filePath, std::vector<uint8_t>& outData);
     
     /**
-     * 读取关系文件
+     * 获取关系文件路径（.rels）
      * @param sourceFile 源文件路径（如 "ppt/presentation.xml"）
-     * @param relationshipId 关系 ID（如 "rId1"）
-     * @return 目标文件路径，失败返回空字符串
+     * @return 关系文件路径（如 "ppt/_rels/presentation.xml.rels"），失败返回空字符串
      */
-    std::string ReadRelationship(
-        const std::string& sourceFile,
-        const std::string& relationshipId
-    );
+    std::string GetRelationshipFilePath(const std::string& sourceFile);
     
     /**
      * 列出所有文件

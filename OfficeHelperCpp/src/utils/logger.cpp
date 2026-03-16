@@ -1,6 +1,8 @@
 ﻿#include "utils/logger.hpp"
+#include "utils/path_compat.hpp"
 #include <iomanip>
 #include <ctime>
+#include <filesystem>
 
 namespace OfficeHelper {
 
@@ -21,7 +23,8 @@ void Logger::SetLogFile(const std::string& filePath) {
     if (logFile_ && logFile_->is_open()) {
         logFile_->close();
     }
-    logFile_ = std::make_unique<std::ofstream>(filePath, std::ios::app);
+    const std::filesystem::path path = PathCompat::FromUtf8OrAcp(filePath);
+    logFile_ = std::make_unique<std::ofstream>(path, std::ios::app);
     if (!logFile_->is_open()) {
         std::cerr << "Failed to open log file: " << filePath << std::endl;
     }

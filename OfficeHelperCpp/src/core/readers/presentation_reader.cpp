@@ -127,7 +127,7 @@ std::string FindRelationshipTargetByType(
     const std::string& sourceFile,
     const std::string& typeKeyword
 ) {
-    std::string relsPath = zip.ReadRelationship(sourceFile, typeKeyword);
+    std::string relsPath = zip.GetRelationshipFilePath(sourceFile);
     if (relsPath.empty()) {
         return "";
     }
@@ -161,7 +161,7 @@ std::vector<std::string> FindOrderedLayoutTargets(
     const std::string& masterPath
 ) {
     std::vector<std::string> layoutPaths;
-    const std::string relsPath = zip.ReadRelationship(masterPath, "");
+    const std::string relsPath = zip.GetRelationshipFilePath(masterPath);
     if (relsPath.empty()) {
         return layoutPaths;
     }
@@ -801,7 +801,7 @@ std::string PresentationReader::ParseRelationship(
         "sourceFile=" + sourceFile + ", relationshipId=" + relationshipId);
     
     // 读取关系文件
-    std::string relsPath = zip.ReadRelationship(sourceFile, relationshipId);
+    std::string relsPath = zip.GetRelationshipFilePath(sourceFile);
     if (relsPath.empty()) {
         Logger::LogError(LogLayer::Core, "PresentationReader", "ParseRelationship",
             "无法读取关系文件");

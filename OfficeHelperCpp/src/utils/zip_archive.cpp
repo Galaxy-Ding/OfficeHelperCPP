@@ -296,12 +296,9 @@ bool ZipArchive::TryReadBinaryFile(const std::string& filePath, std::vector<uint
     return true;
 }
 
-std::string ZipArchive::ReadRelationship(
-    const std::string& sourceFile,
-    const std::string& relationshipId
-) {
-    Logger::LogEnter(LogLayer::Utils, "ZipArchive", "ReadRelationship",
-        "sourceFile=" + sourceFile + ", relationshipId=" + relationshipId);
+std::string ZipArchive::GetRelationshipFilePath(const std::string& sourceFile) {
+    Logger::LogEnter(LogLayer::Utils, "ZipArchive", "GetRelationshipFilePath",
+        "sourceFile=" + sourceFile);
     
     // 构建关系文件路径
     // 例如: ppt/presentation.xml -> ppt/_rels/presentation.xml.rels
@@ -316,37 +313,32 @@ std::string ZipArchive::ReadRelationship(
         relsPath = "_rels/" + sourceFile + ".rels";
     }
     
-    // 读取关系文件
-    std::string relsContent = ReadFile(relsPath);
-    if (relsContent.empty()) {
+    if (!FileExists(relsPath)) {
         Logger::LogError(
             LogLayer::Utils,
             "ZipArchive",
-            "ReadRelationship",
-            std::string("Failed to read relationship file: ") + relsPath
+            "GetRelationshipFilePath",
+            std::string("Relationship file not found: ") + relsPath
         );
         Logger::LogExit(
             LogLayer::Utils,
             "ZipArchive",
-            "ReadRelationship",
+            "GetRelationshipFilePath",
             "failed"
         );
         return "";
     }
     
-    // 解析 XML 查找关系 ID
-    // 这里需要 pugixml，但为了解耦，我们先返回关系文件路径
-    // 实际解析在调用方进行
     Logger::LogStep(
         LogLayer::Utils,
         "ZipArchive",
-        "ReadRelationship",
+        "GetRelationshipFilePath",
         std::string("Found relationship file: ") + relsPath
     );
     Logger::LogExit(
         LogLayer::Utils,
         "ZipArchive",
-        "ReadRelationship",
+        "GetRelationshipFilePath",
         relsPath
     );
     

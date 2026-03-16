@@ -33,22 +33,23 @@ OfficeHelperCpp/
 
 ## 构建步骤
 
-### 使用 vcpkg (推荐)
+### 使用 vcpkg (推荐，manifest 模式)
 
 ```bash
-# 安装依赖
-vcpkg install pugixml nlohmann-json minizip
-
-# 配置 CMake
-cmake -B build -DCMAKE_TOOLCHAIN_FILE=[vcpkg root]/scripts/buildsystems/vcpkg.cmake
+# 依赖在 vcpkg.json 里声明（manifest 模式）；无需手动逐个 install
+# 配置 CMake（Windows 示例）
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
 
 # 构建
 cmake --build build --config Release
+
+# 运行测试（可选）
+ctest --test-dir build -C Release
 ```
 
 ### 不使用 vcpkg
 
-需要手动将第三方库放置在 `third_party/` 目录下。
+目前 CMake 默认按 `find_package` 的 imported targets 查找依赖；如果不使用 vcpkg，请自行提供这些包的 CMake config（或改造 CMakeLists）。
 
 ## 运行测试
 
