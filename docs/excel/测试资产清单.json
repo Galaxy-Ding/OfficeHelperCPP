@@ -1,0 +1,21 @@
+﻿{
+  "module": "excel",
+  "updated_at": "2026-03-09",
+  "files": [
+    {
+      "id": "EXCEL-001",
+      "path": "D:/myProject_CPlusPlus/OfficeHelperCPlusPlus/test_xml/000-周报.xlsx",
+      "purpose": "公式、数据验证、条件格式、自动筛选、外部链接"
+    },
+    {
+      "id": "EXCEL-002",
+      "path": "D:/myProject_CPlusPlus/OfficeHelperCPlusPlus/test_xml/001 delay统计表.xlsx",
+      "purpose": "图表、绘图、超链接、合并单元格、外部链接"
+    },
+    {
+      "id": "EXCEL-003",
+      "path": "D:/myProject_CPlusPlus/OfficeHelperCPlusPlus/test_xml/002一部汇总.xlsx",
+      "purpose": "批注、绘图、合并单元格、条件格式、公式"
+    }
+  ]
+}

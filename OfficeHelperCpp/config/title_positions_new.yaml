@@ -1,0 +1,36 @@
+﻿versions:
+  default: v1
+
+  v1:
+    title: [8.0, 0.6, 9.4, 1.4]
+    title_size:
+      min: 26.0
+      max: 28.0
+      tolerance: 1.0
+    iou_threshold: 0.3
+
+    second_title: [0.1, 2.2, 5.9, 1.0]
+    second_title_size:
+      min: 19.0
+      max: 21.0
+      tolerance: 1.0
+    second_title_iou_threshold: 0.3
+
+    read_picture_data: false
+
+  legacy_debug_v1:
+    title: [8.0, 0.6, 9.4, 1.4]
+    title_size:
+      min: 26.0
+      max: 28.0
+      tolerance: 1.0
+    iou_threshold: 0.3
+
+    second_title: [0.1, 2.2, 5.9, 1.0]
+    second_title_size:
+      min: 19.0
+      max: 21.0
+      tolerance: 1.0
+    second_title_iou_threshold: 0.3
+
+    read_picture_data: false

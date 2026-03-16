@@ -1,0 +1,25 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "Debug OfficeHelperCppDemo",
+        "type": "cppvsdbg",
+        "request": "launch",
+        "program": "${workspaceFolder}/OfficeHelperCpp/build/bin/Debug/OfficeHelperCppDemo.exe",
+        "args": [
+          "--mode", "extract",
+          "--input", "${workspaceFolder}/test_ppt/table/table.pptx",
+          "--output", "${workspaceFolder}/test_ppt/table/table.json"
+        ],
+        "cwd": "${workspaceFolder}/OfficeHelperCpp/build/bin/Debug",
+        "console": "integratedTerminal",
+        "environment": [
+          {
+            "name": "OFFICEHELPER_RUN_TESTS",
+            "value": "0"
+          }
+        ],
+        "stopAtEntry": false
+      }
+    ]
+  }

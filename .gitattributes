@@ -1,0 +1,12 @@
+# Default: keep repo text files in LF for consistent diffs across platforms.
+* text=auto eol=lf
+
+# Windows-specific scripts are commonly edited/executed with CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Treat Office documents and common archives as binary.
+*.docx binary
+*.pptx binary
+*.xlsx binary
+*.zip binary

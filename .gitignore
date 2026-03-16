@@ -1,0 +1,70 @@
+# Build outputs (CMake/VS/Ninja)
+build/
+build_*/
+**/__pycache__
+**/build/
+**/build_*/
+**/CMakeFiles/
+**/cmake_install.cmake
+**/CMakeCache.txt
+**/CTestTestfile.cmake
+**/*.dir/
+**/*.tlog/
+**/*.ilk
+**/*.pdb
+**/*.obj
+**/*.exe
+**/*.dll
+**/*.lib
+**/*.exp
+
+# Visual Studio
+.vs/
+**/.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.VC.db
+*.VC.VC.opendb
+ipch/
+
+# vcpkg (do not commit installed binaries)
+**/vcpkg_installed/
+
+# Logs / local artifacts
+*.log
+*.dump
+*.dmp
+*.pyc
+__pycache__/
+**/__pycache__/
+out/
+**/out/
+audit_reports/
+.codex_filelist.txt
+
+# Large local test data (recommend Git LFS or external download)
+test_excel/
+test_word/
+test_ppt/
+
+# Generated test logs
+docs/all-test/test-logs/
+
+# Tool installer/extracted payloads (keep only scripts/config, not full installs)
+tools/cppcheck/extracted/
+
+# Local one-off files in repo root
+out.json
+out_utf8.json
+out_font_test.txt
+tmp_*.docx
+tmp_*.json
+_word_*.docx
+26xdemo2.pptx
+cppcheck-*.msi
+
+# OS noise
+Thumbs.db
+Desktop.ini

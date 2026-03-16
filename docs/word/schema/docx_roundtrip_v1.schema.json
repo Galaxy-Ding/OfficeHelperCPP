@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "docx_roundtrip_v1.schema.json",
+  "title": "DOCX Roundtrip v1",
+  "type": "object",
+  "required": ["format_version", "package_type", "package"],
+  "properties": {
+    "format_version": { "const": "docx_roundtrip_v1" },
+    "package_type": { "const": "docx" },
+    "source_file": { "type": "string" },
+    "entry_count": { "type": "integer", "minimum": 0 },
+    "document": { "type": "object" },
+    "package": {
+      "type": "object",
+      "required": ["docx_bytes_base64"],
+      "properties": {
+        "docx_size_bytes": { "type": "integer", "minimum": 0 },
+        "docx_bytes_base64": { "type": "string", "minLength": 1 },
+        "can_restore_exact_bytes": { "type": "boolean" },
+        "entries_manifest": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "semantic": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["line_num", "line_text"],
+            "properties": {
+              "line_num": { "type": "integer", "minimum": 1 },
+              "paragraph_index": { "type": "integer", "minimum": 1 },
+              "line_text": { "type": "string" },
+              "line_format": { "type": "object" }
+            },
+            "additionalProperties": true
+          }
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["relationship_id", "part_path", "data_base64"],
+            "properties": {
+              "relationship_id": { "type": "string", "minLength": 1 },
+              "part_path": { "type": "string", "minLength": 1 },
+              "data_base64": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": true
+          }
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["table_index", "cells"],
+            "properties": {
+              "table_index": { "type": "integer", "minimum": 1 },
+              "rows": { "type": "integer", "minimum": 0 },
+              "cols": { "type": "integer", "minimum": 0 },
+              "cells": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["row_index", "col_index", "text"],
+                  "properties": {
+                    "row_index": { "type": "integer", "minimum": 1 },
+                    "col_index": { "type": "integer", "minimum": 1 },
+                    "text": { "type": "string" }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "writer_support": {
+      "type": "object",
+      "properties": {
+        "supported_operations": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "notes": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

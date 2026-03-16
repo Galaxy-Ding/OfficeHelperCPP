@@ -1,0 +1,11 @@
+{
+  "name": "office-helper-cpp",
+  "version": "2.0.0",
+  "description": "Office Helper C++ Library for PowerPoint processing",
+  "dependencies": [
+    "pugixml",
+    "nlohmann-json",
+    "minizip"
+  ]
+}
+

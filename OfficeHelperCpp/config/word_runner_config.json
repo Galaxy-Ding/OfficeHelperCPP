@@ -1,0 +1,6 @@
+{
+  "task": "word_to_json",
+  "input_path": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\test_word\\\u767c\u5305\u898f\u7bc4_20251107.docx",
+  "output_path": "",
+  "pause_on_exit": true
+}
