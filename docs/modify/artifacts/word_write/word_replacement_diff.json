@@ -1,0 +1,84 @@
+﻿{
+  "OldOutput": {
+    "DocxPath": "D:\\pythonf\\c_sharp_project\\demo1\\OfficeIntegratedToolNew\\docs\\modify\\artifacts\\word_write\\old.docx",
+    "PartExistsByPart": {
+      "word/document.xml": true,
+      "word/header1.xml": true,
+      "word/footer1.xml": true
+    },
+    "PlaceholderStillPresentByPart": {
+      "word/document.xml": {
+        "ProjectCode": false,
+        "Name": false,
+        "Action": false,
+        "Version": false,
+        "ImgDevFrontlooking": false
+      },
+      "word/header1.xml": {
+        "ProjectCode": false,
+        "Name": false,
+        "Action": false,
+        "Version": false,
+        "ImgDevFrontlooking": false
+      },
+      "word/footer1.xml": {
+        "ProjectCode": false,
+        "Name": false,
+        "Action": false,
+        "Version": false,
+        "ImgDevFrontlooking": false
+      }
+    }
+  },
+  "NewOutput": {
+    "DocxPath": "D:\\pythonf\\c_sharp_project\\demo1\\OfficeIntegratedToolNew\\docs\\modify\\artifacts\\word_write\\new.docx",
+    "PartExistsByPart": {
+      "word/document.xml": true,
+      "word/header1.xml": true,
+      "word/footer1.xml": true
+    },
+    "PlaceholderStillPresentByPart": {
+      "word/document.xml": {
+        "ProjectCode": false,
+        "Name": false,
+        "Action": false,
+        "Version": false,
+        "ImgDevFrontlooking": true
+      },
+      "word/header1.xml": {
+        "ProjectCode": true,
+        "Name": false,
+        "Action": false,
+        "Version": false,
+        "ImgDevFrontlooking": false
+      },
+      "word/footer1.xml": {
+        "ProjectCode": false,
+        "Name": true,
+        "Action": true,
+        "Version": false,
+        "ImgDevFrontlooking": false
+      }
+    }
+  },
+  "ParagraphHits": {
+    "ProjectCode": [],
+    "Name": [
+      3,
+      20,
+      71,
+      209,
+      230,
+      527
+    ],
+    "Action": [
+      3,
+      71,
+      209,
+      527
+    ],
+    "Version": [
+      8
+    ]
+  }
+}

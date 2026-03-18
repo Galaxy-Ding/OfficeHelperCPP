@@ -1,0 +1,60 @@
+﻿========================================
+  OfficeHelperCpp - Command Line
+========================================
+
+Commands:
+  extract         Extract PPTX to canonical JSON
+  extract-legacy  Extract PPTX to legacy debug JSON
+  extract-canonical-compat  Extract PPTX to canonical JSON with compat_view
+  extract-excel   Extract XLSX to canonical JSON
+  extract-excel-full  Extract XLSX to canonical JSON (default semantic_l5)
+  excel2json      Export XLSX to ExcelJsonV0 (docs/excel-db/schema)
+  json2excel      Restore/patch XLSX from ExcelJsonV0 (or legacy ops JSON)
+  verify-excel    Verify XLSX round-trip with L1 (part-level sha256)
+  extract-word    Extract DOCX to canonical JSON
+  create          Create PPTX from JSON (requires template)
+  create-word     Create DOCX from JSON
+  compare         Compare generated JSON with baseline JSON
+
+Usage:
+  OfficeHelperCppDemo --mode extract --input <pptx> --output <json>
+  OfficeHelperCppDemo --mode extract-legacy --input <pptx> --output <json> [--title-yaml <path>] [--title-version <v>]
+  OfficeHelperCppDemo --mode extract-canonical-compat --input <pptx> --output <json> [--title-yaml <path>] [--title-version <v>] [--title-fallback <1|0>] [--title-diagnostics <1|0>]
+  OfficeHelperCppDemo --mode extract-excel --input <xlsx> --output <json>
+  OfficeHelperCppDemo --mode extract-excel-full --input <xlsx> --stdout > out.json
+  OfficeHelperCppDemo --mode excel2json --input <xlsx> --output <json> [--profile semantic_l1]
+  OfficeHelperCppDemo --mode json2excel --input <json> --output <xlsx>
+  OfficeHelperCppDemo --mode verify-excel --original <xlsx> --roundtrip <xlsx> --output <report_json>
+  OfficeHelperCppDemo --mode extract-word --input <docx> --output <json>
+  OfficeHelperCppDemo --mode create --input <json> --output <pptx> --template <template_pptx>
+  OfficeHelperCppDemo --mode create-word --input <json> --output <docx>
+  OfficeHelperCppDemo --mode compare --input <generated_json> --baseline <baseline_json> --output <diff_json>
+
+Options:
+  --mode, -m           Operation mode
+  --input, -i          Input file path
+  --output, -o         Output file path
+  --template, -t       Template PPTX path (create mode only)
+  --baseline, -b       Baseline JSON path (compare mode only)
+  --original           Original XLSX path (verify-excel only)
+  --roundtrip          Roundtrip XLSX path (verify-excel only)
+  --allow-part-prefix  Verify: allowlist part prefix (repeatable), e.g. xl/worksheets/ or docProps/
+  --compat             Enable legacy extraction for extract mode
+  --title-yaml         Title config YAML path (legacy extraction)
+  --title-version      Title config version (legacy extraction)
+  --title-fallback     Enable title/subtitle text fallback: 1/0 (default 0)
+  --title-diagnostics  Emit per-slide title source diagnostics: 1/0 (default 0)
+  --strict-schema      Compare strict schema: 1/0 (default 1)
+  --strict-values      Compare strict values: 1/0 (default 1)
+  --profile            Excel read profile: skeleton|semantic_l1|semantic_l2|semantic_l3|semantic_l4|semantic_l5
+  --include-sheet      Excel semantic filter: include sheet name (repeatable)
+  --include-range      Excel semantic filter: include A1 range (repeatable), e.g. Sheet1!A1:C30
+  --resolve-shared-strings  Excel: resolve sharedStrings for t="s": 1/0 (default 1)
+  --include-style-table     Excel: include style summary: 1/0 (default 0)
+  --max-cells-per-sheet     Excel: max cells parsed per sheet when semantic enabled (default 200000)
+  --storage            ExcelJsonV0: package storage mode: inline|sidecar (default inline)
+  --sidecar-dir        ExcelJsonV0: sidecar directory when --storage sidecar (default <output_json>.sidecar)
+  --stdout             Excel: write JSON to stdout (extract-excel modes)
+                      Note (Windows PowerShell 5.1): native stdout redirection '>' may produce UTF-16 / garbled text;
+                      prefer --output <json> or use cmd.exe redirection.
+  --help, -h           Show help

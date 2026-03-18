@@ -1,11 +1,19 @@
 ﻿#include "api/office_helper_wrapper.hpp"
 #include "utils/logger.hpp"
+#include "utils/path_compat.hpp"
+#include "api/pptx_renderer.hpp"
 
+#include <algorithm>
+#include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <nlohmann/json.hpp>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <cstdlib>
@@ -19,13 +27,15 @@ using OfficeHelper::Logger;
 namespace {
 
 struct CommandLineOptions {
-    std::string mode;         // extract, extract-legacy, extract-canonical-compat, extract-excel, excel2json, json2excel, verify-excel, extract-word, create, create-word, compare
+    std::string mode;         // extract, extract-legacy, extract-canonical-compat, extract-excel, excel2json, json2excel, verify-excel, extract-word, create, create-word, fill-word-template, render-pptx, compare
     std::string inputPath;    // PPTX or JSON
     std::string outputPath;   // JSON/PPTX/diff report
     std::string templatePath; // template PPTX for create
     std::string baselinePath; // baseline JSON for compare
     std::string originalPath; // Excel original for verify-excel
     std::string roundtripPath; // Excel roundtrip for verify-excel
+    std::string configPath;   // word-template JSON config
+    std::string reportPath;   // optional report JSON output
     std::vector<std::string> verifyAllowPartPrefixes; // verify-excel allowlist prefixes
 
     bool compat = false;
@@ -44,10 +54,19 @@ struct CommandLineOptions {
     bool excelIncludeStyleTable = false;
     int excelMaxCellsPerSheet = 200000;
     bool excelStdout = false;
+    bool excelEvaluateFormulas = false;
 
     // ExcelJsonV0 storage options (excel2json/json2excel).
     std::string excelJsonStorageMode = "inline"; // inline | sidecar
     std::string excelJsonSidecarDir;             // relative to output json (recommended) or absolute
+
+    // PPTX render options (render-pptx).
+    std::string sofficePath; // LibreOffice soffice.com/soffice.exe (optional; default resolver uses PATH/common installs)
+    int renderTimeoutSec = 300;
+
+    // Diagnostics/artifacts capture.
+    std::string artifactsDir; // if empty, computed on failure (prefer outputPath + ".artifacts" when available)
+    bool artifactsAlways = false;
 };
 
 std::string ToLowerAscii(std::string value) {
@@ -119,6 +138,7 @@ void ShowCommandLineHelp() {
     std::cout << "  extract-word    Extract DOCX to canonical JSON\n";
     std::cout << "  create          Create PPTX from JSON (requires template)\n";
     std::cout << "  create-word     Create DOCX from JSON\n";
+    std::cout << "  render-pptx     Render PPTX slides to images (no Office/COM)\n";
     std::cout << "  compare         Compare generated JSON with baseline JSON\n\n";
     std::cout << "Usage:\n";
     std::cout << "  OfficeHelperCppDemo --mode extract --input <pptx> --output <json>\n";
@@ -132,6 +152,8 @@ void ShowCommandLineHelp() {
     std::cout << "  OfficeHelperCppDemo --mode extract-word --input <docx> --output <json>\n";
     std::cout << "  OfficeHelperCppDemo --mode create --input <json> --output <pptx> --template <template_pptx>\n";
     std::cout << "  OfficeHelperCppDemo --mode create-word --input <json> --output <docx>\n";
+    std::cout << "  OfficeHelperCppDemo --mode fill-word-template --input <docx> --output <docx> --config <json> [--report <json>]\n";
+    std::cout << "  OfficeHelperCppDemo --mode render-pptx --input <pptx> --output <dir> [--soffice <path>] [--render-timeout-sec <n>]\n";
     std::cout << "  OfficeHelperCppDemo --mode compare --input <generated_json> --baseline <baseline_json> --output <diff_json>\n\n";
     std::cout << "Options:\n";
     std::cout << "  --mode, -m           Operation mode\n";
@@ -139,6 +161,8 @@ void ShowCommandLineHelp() {
     std::cout << "  --output, -o         Output file path\n";
     std::cout << "  --template, -t       Template PPTX path (create mode only)\n";
     std::cout << "  --baseline, -b       Baseline JSON path (compare mode only)\n";
+    std::cout << "  --config             Word template fill request JSON path (fill-word-template only)\n";
+    std::cout << "  --report             Optional report JSON path (fill-word-template only)\n";
     std::cout << "  --original           Original XLSX path (verify-excel only)\n";
     std::cout << "  --roundtrip          Roundtrip XLSX path (verify-excel only)\n";
     std::cout << "  --allow-part-prefix  Verify: allowlist part prefix (repeatable), e.g. xl/worksheets/ or docProps/\n";
@@ -153,6 +177,7 @@ void ShowCommandLineHelp() {
     std::cout << "  --include-sheet      Excel semantic filter: include sheet name (repeatable)\n";
     std::cout << "  --include-range      Excel semantic filter: include A1 range (repeatable), e.g. Sheet1!A1:C30\n";
     std::cout << "  --resolve-shared-strings  Excel: resolve sharedStrings for t=\"s\": 1/0 (default 1)\n";
+    std::cout << "  --eval-formulas      Excel: evaluate formulas when <v> cached value missing: 1/0 (default 0)\n";
     std::cout << "  --include-style-table     Excel: include style summary: 1/0 (default 0)\n";
     std::cout << "  --max-cells-per-sheet     Excel: max cells parsed per sheet when semantic enabled (default 200000)\n";
     std::cout << "  --storage            ExcelJsonV0: package storage mode: inline|sidecar (default inline)\n";
@@ -160,17 +185,23 @@ void ShowCommandLineHelp() {
     std::cout << "  --stdout             Excel: write JSON to stdout (extract-excel modes)\n";
     std::cout << "                      Note (Windows PowerShell 5.1): native stdout redirection '>' may produce UTF-16 / garbled text;\n";
     std::cout << "                      prefer --output <json> or use cmd.exe redirection.\n";
+    std::cout << "  --artifacts-dir      Diagnostics: directory to write artifacts (run_meta.json, stdout.txt, stderr.txt) on failure\n";
+    std::cout << "  --artifacts-always   Diagnostics: keep artifacts even on success\n";
+    std::cout << "  --soffice            render-pptx: path to soffice.com/soffice.exe (or set env OFFICEHELPER_SOFFICE)\n";
+    std::cout << "  --render-timeout-sec render-pptx: external renderer timeout seconds (default 300, 0 = no timeout)\n";
     std::cout << "  --help, -h           Show help\n\n";
 }
 
-bool ParseCommandLineArguments(int argc, char** argv, CommandLineOptions& options) {
+enum class ParseStatus { Ok, Help, Error };
+
+ParseStatus ParseCommandLineArguments(int argc, char** argv, CommandLineOptions& options) {
     if (argc == 2 &&
         (std::string(argv[1]) == "--help" ||
          std::string(argv[1]) == "-h" ||
          std::string(argv[1]) == "/?" ||
          std::string(argv[1]) == "help")) {
         ShowCommandLineHelp();
-        return false;
+        return ParseStatus::Help;
     }
 
     std::vector<std::string> positional;
@@ -187,6 +218,10 @@ bool ParseCommandLineArguments(int argc, char** argv, CommandLineOptions& option
             options.templatePath = argv[++i];
         } else if ((arg == "--baseline" || arg == "-b") && i + 1 < argc) {
             options.baselinePath = argv[++i];
+        } else if (arg == "--config" && i + 1 < argc) {
+            options.configPath = argv[++i];
+        } else if (arg == "--report" && i + 1 < argc) {
+            options.reportPath = argv[++i];
         } else if (arg == "--original" && i + 1 < argc) {
             options.originalPath = argv[++i];
         } else if (arg == "--roundtrip" && i + 1 < argc) {
@@ -215,6 +250,8 @@ bool ParseCommandLineArguments(int argc, char** argv, CommandLineOptions& option
             options.excelIncludeRanges.push_back(argv[++i]);
         } else if (arg == "--resolve-shared-strings" && i + 1 < argc) {
             options.excelResolveSharedStrings = ParseBoolValue(argv[++i], true);
+        } else if (arg == "--eval-formulas" && i + 1 < argc) {
+            options.excelEvaluateFormulas = ParseBoolValue(argv[++i], false);
         } else if (arg == "--include-style-table" && i + 1 < argc) {
             options.excelIncludeStyleTable = ParseBoolValue(argv[++i], false);
         } else if (arg == "--max-cells-per-sheet" && i + 1 < argc) {
@@ -222,7 +259,7 @@ bool ParseCommandLineArguments(int argc, char** argv, CommandLineOptions& option
             if (!ParseIntValue(argv[++i], v)) {
                 std::cerr << "Error: --max-cells-per-sheet must be an integer.\n\n";
                 ShowCommandLineHelp();
-                return false;
+                return ParseStatus::Error;
             }
             options.excelMaxCellsPerSheet = v;
         } else if (arg == "--storage" && i + 1 < argc) {
@@ -231,6 +268,20 @@ bool ParseCommandLineArguments(int argc, char** argv, CommandLineOptions& option
             options.excelJsonSidecarDir = argv[++i];
         } else if (arg == "--stdout") {
             options.excelStdout = true;
+        } else if (arg == "--soffice" && i + 1 < argc) {
+            options.sofficePath = argv[++i];
+        } else if (arg == "--render-timeout-sec" && i + 1 < argc) {
+            int v = 0;
+            if (!ParseIntValue(argv[++i], v) || v < 0) {
+                std::cerr << "Error: --render-timeout-sec must be a non-negative integer.\n\n";
+                ShowCommandLineHelp();
+                return ParseStatus::Error;
+            }
+            options.renderTimeoutSec = v;
+        } else if ((arg == "--artifacts-dir" || arg == "--artifacts") && i + 1 < argc) {
+            options.artifactsDir = argv[++i];
+        } else if (arg == "--artifacts-always") {
+            options.artifactsAlways = true;
         } else if (!arg.empty() && arg[0] != '-') {
             positional.push_back(arg);
         }
@@ -277,46 +328,202 @@ bool ParseCommandLineArguments(int argc, char** argv, CommandLineOptions& option
     if (options.mode.empty()) {
         std::cerr << "Error: mode is required.\n\n";
         ShowCommandLineHelp();
-        return false;
+        return ParseStatus::Error;
     }
 
     if (options.mode != "verify-excel" && options.inputPath.empty()) {
         std::cerr << "Error: --input is required.\n\n";
         ShowCommandLineHelp();
-        return false;
+        return ParseStatus::Error;
     }
 
     if (options.mode != "compare" && options.mode != "verify-excel" && options.outputPath.empty()) {
         if (options.mode == "extract-excel" || options.mode == "extract-excel-full") {
             if (options.excelStdout) {
-                return true;
+                return ParseStatus::Ok;
             }
         }
         std::cerr << "Error: --output is required.\n\n";
         ShowCommandLineHelp();
-        return false;
+        return ParseStatus::Error;
     }
 
     if (options.mode == "create" && options.templatePath.empty()) {
         std::cerr << "Error: --template is required for create mode.\n\n";
         ShowCommandLineHelp();
-        return false;
+        return ParseStatus::Error;
+    }
+
+    if (options.mode == "fill-word-template" && options.configPath.empty()) {
+        std::cerr << "Error: --config is required for fill-word-template mode.\n\n";
+        ShowCommandLineHelp();
+        return ParseStatus::Error;
     }
 
     if (options.mode == "compare") {
         if (options.baselinePath.empty()) {
             std::cerr << "Error: --baseline is required for compare mode.\n\n";
             ShowCommandLineHelp();
-            return false;
+            return ParseStatus::Error;
         }
         if (options.outputPath.empty()) {
             std::cerr << "Error: --output is required for compare mode.\n\n";
             ShowCommandLineHelp();
-            return false;
+            return ParseStatus::Error;
         }
     }
 
-    return true;
+    return ParseStatus::Ok;
+}
+
+std::string MakeTimestampTag() {
+    const auto now = std::chrono::system_clock::now();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
+
+    std::time_t tt = std::chrono::system_clock::to_time_t(now);
+    std::tm localTm{};
+#if defined(_WIN32)
+    localtime_s(&localTm, &tt);
+#else
+    localTm = *std::localtime(&tt);
+#endif
+
+    std::ostringstream oss;
+    oss << std::put_time(&localTm, "%Y%m%d-%H%M%S") << "-" << std::setw(3) << std::setfill('0') << ms.count();
+    return oss.str();
+}
+
+class TeeStreamBuf final : public std::streambuf {
+public:
+    TeeStreamBuf(std::streambuf* a, std::streambuf* b) : a_(a), b_(b) {}
+
+protected:
+    int overflow(int ch) override {
+        if (ch == traits_type::eof()) {
+            return traits_type::not_eof(ch);
+        }
+        const char c = static_cast<char>(ch);
+        const auto r1 = a_ ? a_->sputc(c) : traits_type::not_eof(ch);
+        const auto r2 = b_ ? b_->sputc(c) : traits_type::not_eof(ch);
+        return (r1 == traits_type::eof() || r2 == traits_type::eof()) ? traits_type::eof() : ch;
+    }
+
+    std::streamsize xsputn(const char* s, std::streamsize n) override {
+        const auto n1 = a_ ? a_->sputn(s, n) : n;
+        const auto n2 = b_ ? b_->sputn(s, n) : n;
+        return std::min(n1, n2);
+    }
+
+    int sync() override {
+        const int r1 = a_ ? a_->pubsync() : 0;
+        const int r2 = b_ ? b_->pubsync() : 0;
+        return (r1 == 0 && r2 == 0) ? 0 : -1;
+    }
+
+private:
+    std::streambuf* a_;
+    std::streambuf* b_;
+};
+
+struct ScopedStdCapture {
+    std::filesystem::path captureDir;
+    std::ofstream stdoutFile;
+    std::ofstream stderrFile;
+    std::streambuf* oldCout = nullptr;
+    std::streambuf* oldCerr = nullptr;
+    std::unique_ptr<TeeStreamBuf> coutTee;
+    std::unique_ptr<TeeStreamBuf> cerrTee;
+    bool enabled = false;
+
+    explicit ScopedStdCapture(const std::filesystem::path& dir) : captureDir(dir) {
+        try {
+            std::filesystem::create_directories(captureDir);
+        } catch (...) {
+            return;
+        }
+
+        stdoutFile.open(captureDir / "stdout.txt", std::ios::out | std::ios::trunc | std::ios::binary);
+        stderrFile.open(captureDir / "stderr.txt", std::ios::out | std::ios::trunc | std::ios::binary);
+        if (!stdoutFile.is_open() || !stderrFile.is_open()) {
+            return;
+        }
+
+        oldCout = std::cout.rdbuf();
+        oldCerr = std::cerr.rdbuf();
+        coutTee = std::make_unique<TeeStreamBuf>(oldCout, stdoutFile.rdbuf());
+        cerrTee = std::make_unique<TeeStreamBuf>(oldCerr, stderrFile.rdbuf());
+        std::cout.rdbuf(coutTee.get());
+        std::cerr.rdbuf(cerrTee.get());
+        enabled = true;
+    }
+
+    ~ScopedStdCapture() {
+        if (enabled) {
+            std::cout.flush();
+            std::cerr.flush();
+            if (oldCout) std::cout.rdbuf(oldCout);
+            if (oldCerr) std::cerr.rdbuf(oldCerr);
+        }
+    }
+};
+
+bool CopyDirectoryRecursive(const std::filesystem::path& src, const std::filesystem::path& dst) {
+    try {
+        if (!std::filesystem::exists(src)) {
+            return false;
+        }
+        std::filesystem::create_directories(dst);
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(src)) {
+            const auto rel = std::filesystem::relative(entry.path(), src);
+            const auto outPath = dst / rel;
+            if (entry.is_directory()) {
+                std::filesystem::create_directories(outPath);
+                continue;
+            }
+            if (entry.is_regular_file()) {
+                std::filesystem::create_directories(outPath.parent_path());
+                std::filesystem::copy_file(entry.path(), outPath, std::filesystem::copy_options::overwrite_existing);
+            }
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool RemoveDirectoryBestEffort(const std::filesystem::path& dir) {
+    try {
+        if (std::filesystem::exists(dir)) {
+            std::filesystem::remove_all(dir);
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+std::filesystem::path ComputeFinalArtifactsDir(const CommandLineOptions* opt, const std::string& tag, const std::string& fallbackName) {
+    if (opt && !opt->artifactsDir.empty()) {
+        return std::filesystem::path(opt->artifactsDir);
+    }
+    if (opt && !opt->outputPath.empty()) {
+        return std::filesystem::path(opt->outputPath + ".artifacts");
+    }
+    return std::filesystem::current_path() / "artifacts" / "OfficeHelperCppDemo" / (tag + "_" + fallbackName);
+}
+
+bool WriteJsonFile(const std::filesystem::path& path, const nlohmann::json& value) {
+    try {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream ofs(path, std::ios::out | std::ios::trunc | std::ios::binary);
+        if (!ofs.is_open()) {
+            return false;
+        }
+        ofs << value.dump(2);
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 int RunExcel2JsonV0(const CommandLineOptions& opt) {
@@ -355,6 +562,7 @@ int RunExcel2JsonV0(const CommandLineOptions& opt) {
     options.include_sheets = opt.excelIncludeSheets;
     options.include_ranges = opt.excelIncludeRanges;
     options.resolve_shared_strings = opt.excelResolveSharedStrings;
+    options.evaluate_formulas = opt.excelEvaluateFormulas;
     options.include_style_table = opt.excelIncludeStyleTable;
     options.max_cells_per_sheet = opt.excelMaxCellsPerSheet;
 
@@ -439,7 +647,7 @@ int RunVerifyExcel(const CommandLineOptions& opt) {
         std::filesystem::create_directories(outDir);
     }
 
-    std::ofstream ofs(opt.outputPath, std::ios::out | std::ios::trunc | std::ios::binary);
+    std::ofstream ofs(std::filesystem::path(opt.outputPath), std::ios::out | std::ios::trunc | std::ios::binary);
     if (!ofs.is_open()) {
         std::cerr << "Error: cannot write report - " << opt.outputPath << "\n";
         return 1;
@@ -529,6 +737,7 @@ int RunExtractExcel(const CommandLineOptions& opt) {
     options.include_sheets = opt.excelIncludeSheets;
     options.include_ranges = opt.excelIncludeRanges;
     options.resolve_shared_strings = opt.excelResolveSharedStrings;
+    options.evaluate_formulas = opt.excelEvaluateFormulas;
     options.include_style_table = opt.excelIncludeStyleTable;
     options.max_cells_per_sheet = opt.excelMaxCellsPerSheet;
 
@@ -627,6 +836,79 @@ int RunCreateWord(const CommandLineOptions& opt) {
     return 0;
 }
 
+int RunFillWordTemplate(const CommandLineOptions& opt) {
+    if (!std::filesystem::exists(opt.inputPath)) {
+        std::cerr << "Error: template DOCX not found - " << opt.inputPath << "\n";
+        return 1;
+    }
+    if (!std::filesystem::exists(opt.configPath)) {
+        std::cerr << "Error: config JSON not found - " << opt.configPath << "\n";
+        return 1;
+    }
+
+    std::ifstream ifs(opt.configPath, std::ios::in | std::ios::binary);
+    std::string requestJson((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    if (requestJson.empty()) {
+        std::cerr << "Error: config JSON is empty.\n";
+        return 1;
+    }
+
+    std::string reportJson;
+    const bool success = OfficeHelperWrapper::FillWordTemplate(
+        opt.inputPath,
+        opt.outputPath,
+        requestJson,
+        &reportJson
+    );
+
+    if (!opt.reportPath.empty()) {
+        std::filesystem::create_directories(std::filesystem::path(opt.reportPath).parent_path());
+        std::ofstream reportOfs(opt.reportPath, std::ios::out | std::ios::trunc | std::ios::binary);
+        reportOfs << reportJson;
+    }
+
+    if (!success) {
+        std::cerr << "Error: failed to fill Word template.\n";
+        if (!reportJson.empty()) {
+            std::cerr << reportJson << "\n";
+        }
+        return 1;
+    }
+
+    std::cout << "Output DOCX: " << opt.outputPath << "\n";
+    if (!opt.reportPath.empty()) {
+        std::cout << "Report JSON: " << opt.reportPath << "\n";
+    }
+    return 0;
+}
+
+int RunRenderPptx(const CommandLineOptions& opt) {
+    const std::filesystem::path input = OfficeHelper::PathCompat::ForRead(opt.inputPath);
+    if (input.empty() || !std::filesystem::exists(input)) {
+        std::cerr << "Error: input PPTX not found - " << opt.inputPath << "\n";
+        return 1;
+    }
+    if (opt.outputPath.empty()) {
+        std::cerr << "Error: --output <dir> is required for render-pptx.\n";
+        return 1;
+    }
+
+    OfficeHelper::PptxRenderOptions ro;
+    ro.engine = "libreoffice";
+    ro.soffice_path = opt.sofficePath;
+    ro.timeout_sec = opt.renderTimeoutSec;
+
+    std::string report;
+    const bool ok = OfficeHelperWrapper::RenderPowerPointToImages(opt.inputPath, opt.outputPath, ro, &report);
+    if (!ok) {
+        std::cerr << "Error: failed to render PPTX (see render_report.json under output dir).\n";
+        return 1;
+    }
+
+    std::cout << "Output dir: " << opt.outputPath << "\n";
+    return 0;
+}
+
 int RunCompare(const CommandLineOptions& opt) {
     if (!std::filesystem::exists(opt.inputPath)) {
         std::cerr << "Error: generated JSON not found - " << opt.inputPath << "\n";
@@ -652,7 +934,7 @@ int RunCompare(const CommandLineOptions& opt) {
         std::filesystem::create_directories(outDir);
     }
 
-    std::ofstream ofs(opt.outputPath, std::ios::out | std::ios::trunc | std::ios::binary);
+    std::ofstream ofs(std::filesystem::path(opt.outputPath), std::ios::out | std::ios::trunc | std::ios::binary);
     if (!ofs.is_open()) {
         std::cerr << "Error: cannot write diff report - " << opt.outputPath << "\n";
         return 1;
@@ -712,48 +994,150 @@ int main(int argc, char** argv) {
 
     try {
         if (argc > 1) {
+            const std::string tag = MakeTimestampTag();
+            const auto captureDir = std::filesystem::temp_directory_path() / "OfficeHelperCppDemo" / ("capture_" + tag);
+
             CommandLineOptions opt;
-            if (!ParseCommandLineArguments(argc, argv, opt)) {
-                return 0;
+            bool parsedOk = false;
+            ParseStatus parseStatus = ParseStatus::Error;
+            int exitCode = 0;
+            std::string exceptionMessage;
+
+            const auto startWall = std::chrono::system_clock::now();
+            const auto startSteady = std::chrono::steady_clock::now();
+
+            {
+                ScopedStdCapture capture(captureDir);
+                try {
+                    parseStatus = ParseCommandLineArguments(argc, argv, opt);
+                    if (parseStatus == ParseStatus::Help) {
+                        exitCode = 0;
+                    } else if (parseStatus == ParseStatus::Error) {
+                        exitCode = 1;
+                    } else {
+                        parsedOk = true;
+
+                        // When emitting JSON to stdout, disable logger console output to keep stdout as pure JSON.
+                        // (Users can still redirect stderr if needed.)
+                        if (opt.excelStdout) {
+                            Logger::SetConsoleOutput(false);
+                        }
+
+                        if (opt.mode == "extract" || opt.mode == "extract-legacy" || opt.mode == "extract-canonical-compat") {
+                            exitCode = RunExtract(opt);
+                        } else if (opt.mode == "extract-excel" || opt.mode == "extract-excel-full") {
+                            exitCode = RunExtractExcel(opt);
+                        } else if (opt.mode == "excel2json") {
+                            exitCode = RunExcel2JsonV0(opt);
+                        } else if (opt.mode == "json2excel") {
+                            exitCode = RunJson2Excel(opt);
+                        } else if (opt.mode == "verify-excel") {
+                            exitCode = RunVerifyExcel(opt);
+                        } else if (opt.mode == "extract-word") {
+                            exitCode = RunExtractWord(opt);
+                        } else if (opt.mode == "create") {
+                            exitCode = RunCreate(opt);
+                        } else if (opt.mode == "create-word") {
+                            exitCode = RunCreateWord(opt);
+                        } else if (opt.mode == "fill-word-template") {
+                            exitCode = RunFillWordTemplate(opt);
+                        } else if (opt.mode == "render-pptx") {
+                            exitCode = RunRenderPptx(opt);
+                        } else if (opt.mode == "compare") {
+                            exitCode = RunCompare(opt);
+                        } else {
+                            std::cerr << "Error: invalid mode '" << opt.mode << "'.\n\n";
+                            ShowCommandLineHelp();
+                            exitCode = 1;
+                        }
+                    }
+                } catch (const std::exception& ex) {
+                    exceptionMessage = ex.what();
+                    std::cerr << "Program error: " << exceptionMessage << "\n";
+                    exitCode = 1;
+                } catch (...) {
+                    exceptionMessage = "unknown exception";
+                    std::cerr << "Program error: " << exceptionMessage << "\n";
+                    exitCode = 1;
+                }
             }
 
-            // When emitting JSON to stdout, disable logger console output to keep stdout as pure JSON.
-            // (Users can still redirect stderr if needed.)
-            if (opt.excelStdout) {
-                Logger::SetConsoleOutput(false);
+            const auto endWall = std::chrono::system_clock::now();
+            const auto endSteady = std::chrono::steady_clock::now();
+            const auto durMs = std::chrono::duration_cast<std::chrono::milliseconds>(endSteady - startSteady).count();
+
+            const bool keepArtifacts = (exitCode != 0) || (parsedOk && opt.artifactsAlways);
+            if (!keepArtifacts) {
+                RemoveDirectoryBestEffort(captureDir);
+                return exitCode;
             }
 
-            if (opt.mode == "extract" || opt.mode == "extract-legacy" || opt.mode == "extract-canonical-compat") {
-                return RunExtract(opt);
+            const std::string nameTag = parsedOk ? opt.mode : "parse_error";
+            const auto finalDir = ComputeFinalArtifactsDir(parsedOk ? &opt : nullptr, tag, nameTag);
+            CopyDirectoryRecursive(captureDir, finalDir);
+            RemoveDirectoryBestEffort(captureDir);
+
+            nlohmann::json meta = nlohmann::json::object();
+            meta["tool"] = "OfficeHelperCppDemo";
+            meta["tool_version"] = OfficeHelperWrapper::GetVersion();
+            meta["timestamp_tag"] = tag;
+            meta["cwd"] = std::filesystem::current_path().string();
+            meta["exit_code"] = exitCode;
+            meta["duration_ms"] = durMs;
+            meta["parsed_ok"] = parsedOk;
+            meta["parse_status"] =
+                (parseStatus == ParseStatus::Ok ? "ok" :
+                 (parseStatus == ParseStatus::Help ? "help" : "error"));
+            meta["exception"] = exceptionMessage.empty() ? nullptr : nlohmann::json(exceptionMessage);
+            meta["artifacts_dir"] = finalDir.string();
+            meta["captured_files"] = nlohmann::json::object({
+                {"stdout", (finalDir / "stdout.txt").string()},
+                {"stderr", (finalDir / "stderr.txt").string()},
+                {"run_meta", (finalDir / "run_meta.json").string()}
+            });
+
+            nlohmann::json argvJson = nlohmann::json::array();
+            for (int i = 0; i < argc; ++i) {
+                argvJson.push_back(std::string(argv[i] ? argv[i] : ""));
             }
-            if (opt.mode == "extract-excel" || opt.mode == "extract-excel-full") {
-                return RunExtractExcel(opt);
-            }
-            if (opt.mode == "excel2json") {
-                return RunExcel2JsonV0(opt);
-            }
-            if (opt.mode == "json2excel") {
-                return RunJson2Excel(opt);
-            }
-            if (opt.mode == "verify-excel") {
-                return RunVerifyExcel(opt);
-            }
-            if (opt.mode == "extract-word") {
-                return RunExtractWord(opt);
-            }
-            if (opt.mode == "create") {
-                return RunCreate(opt);
-            }
-            if (opt.mode == "create-word") {
-                return RunCreateWord(opt);
-            }
-            if (opt.mode == "compare") {
-                return RunCompare(opt);
+            meta["argv"] = std::move(argvJson);
+
+            if (parsedOk) {
+                nlohmann::json opts = nlohmann::json::object();
+                opts["mode"] = opt.mode;
+                opts["input"] = opt.inputPath;
+                opts["output"] = opt.outputPath;
+                opts["template"] = opt.templatePath;
+                opts["baseline"] = opt.baselinePath;
+                opts["config"] = opt.configPath;
+                opts["report"] = opt.reportPath;
+                opts["original"] = opt.originalPath;
+                opts["roundtrip"] = opt.roundtripPath;
+                opts["excel_profile"] = opt.excelProfile;
+                opts["excel_include_sheets"] = opt.excelIncludeSheets;
+                opts["excel_include_ranges"] = opt.excelIncludeRanges;
+                opts["excel_resolve_shared_strings"] = opt.excelResolveSharedStrings;
+                opts["excel_eval_formulas"] = opt.excelEvaluateFormulas;
+                opts["excel_include_style_table"] = opt.excelIncludeStyleTable;
+                opts["excel_max_cells_per_sheet"] = opt.excelMaxCellsPerSheet;
+                opts["excel_stdout"] = opt.excelStdout;
+                opts["exceljson_storage"] = opt.excelJsonStorageMode;
+                opts["exceljson_sidecar_dir"] = opt.excelJsonSidecarDir;
+                opts["soffice"] = opt.sofficePath;
+                opts["render_timeout_sec"] = opt.renderTimeoutSec;
+                opts["artifacts_dir_arg"] = opt.artifactsDir;
+                opts["artifacts_always"] = opt.artifactsAlways;
+                meta["options"] = std::move(opts);
             }
 
-            std::cerr << "Error: invalid mode '" << opt.mode << "'.\n\n";
-            ShowCommandLineHelp();
-            return 1;
+            meta["time"] = nlohmann::json::object({
+                {"start_epoch_ms", std::chrono::duration_cast<std::chrono::milliseconds>(startWall.time_since_epoch()).count()},
+                {"end_epoch_ms", std::chrono::duration_cast<std::chrono::milliseconds>(endWall.time_since_epoch()).count()}
+            });
+
+            WriteJsonFile(finalDir / "run_meta.json", meta);
+            std::cerr << "Artifacts: " << finalDir.string() << "\n";
+            return exitCode;
         }
 
         std::cout << "OfficeHelperCpp Demo\n";

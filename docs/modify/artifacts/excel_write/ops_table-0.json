@@ -1,0 +1,23 @@
+﻿{
+  "source_file": "D:\\pythonf\\c_sharp_project\\demo1\\OfficeIntegratedToolNew\\tools\\OfficeHelperMigrationProbe\\bin\\Release\\net6.0-windows\\template\\template_mozumingxi.xlsx",
+  "operations": [
+    {
+      "type": "set_cell_value",
+      "sheet_index": 1,
+      "cell": "F11",
+      "value": "模组名称ABC"
+    },
+    {
+      "type": "set_cell_value",
+      "sheet_index": 1,
+      "cell": "G11",
+      "value": 123.45
+    },
+    {
+      "type": "set_cell_value",
+      "sheet_index": 1,
+      "cell": "H11",
+      "value": 46097.0
+    }
+  ]
+}

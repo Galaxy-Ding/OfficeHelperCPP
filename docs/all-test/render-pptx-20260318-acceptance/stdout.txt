@@ -1,0 +1,1 @@
+convert D:\myProject_CPlusPlus\OfficeHelperCPlusPlus\test_ppt\all\_verify_tmp\sample_001.pptx as a Impress document -> D:\myProject_CPlusPlus\OfficeHelperCPlusPlus\docs\all-test\render-pptx-20260318-acceptance\rendered\sample_001.png using filter : impress_png_Export

@@ -3,6 +3,8 @@
 #include <string>
 #include "api/compatibility_options.hpp"
 #include "api/excel_read_options.hpp"
+#include "api/pptx_renderer.hpp"
+#include "api/word_template_filler.hpp"
 
 namespace OfficeHelper {
 
@@ -181,6 +183,39 @@ public:
     static bool WriteWordFromJson(
         const std::string& jsonData,
         const std::string& outputPath
+    );
+
+    /**
+     * Fill a DOCX template with configurable replacements/images/bookmarks.
+     * @param inputDocx source DOCX template path
+     * @param outputDocx output DOCX path
+     * @param requestJson JSON request payload
+     * @param outReportJson optional JSON report text
+     */
+    static bool FillWordTemplate(
+        const std::string& inputDocx,
+        const std::string& outputDocx,
+        const std::string& requestJson,
+        std::string* outReportJson = nullptr
+    );
+
+    /**
+     * Render PPTX slides to images (no Office/COM). Writes outputs to a directory.
+     * - <outputDir>/render_report.json
+     * - <outputDir>/rendered/slide-001.png ...
+     * - <outputDir>/engine_name_version.txt
+     * - <outputDir>/stdout.txt, <outputDir>/stderr.txt
+     *
+     * @param filePath PPTX file path
+     * @param outputDir output directory
+     * @param options render options (engine/path/timeout)
+     * @param outReportJson optional JSON report text
+     */
+    static bool RenderPowerPointToImages(
+        const std::string& filePath,
+        const std::string& outputDir,
+        const PptxRenderOptions& options = PptxRenderOptions(),
+        std::string* outReportJson = nullptr
     );
 
     /**

@@ -212,7 +212,11 @@ bool ZipArchiveWriter::WriteFile(const std::string& filePath, const std::string&
         const char* p = content.data();
         size_t remaining = content.size();
         while (remaining > 0) {
-            const size_t chunk = std::min(remaining, static_cast<size_t>(std::numeric_limits<unsigned int>::max()));
+            // Avoid Windows headers' max macro expansion (NOMINMAX is not guaranteed across TU boundaries).
+            const size_t chunk = (std::min)(
+                remaining,
+                static_cast<size_t>((std::numeric_limits<unsigned int>::max)())
+            );
             result = zipWriteInFileInZip(zipFile_, p, static_cast<unsigned int>(chunk));
             if (result != ZIP_OK) {
                 zipCloseFileInZip(zipFile_);
@@ -284,7 +288,11 @@ bool ZipArchiveWriter::WriteBinaryFile(const std::string& filePath, const void* 
         const uint8_t* p = static_cast<const uint8_t*>(data);
         size_t remaining = size;
         while (remaining > 0) {
-            const size_t chunk = std::min(remaining, static_cast<size_t>(std::numeric_limits<unsigned int>::max()));
+            // Avoid Windows headers' max macro expansion (NOMINMAX is not guaranteed across TU boundaries).
+            const size_t chunk = (std::min)(
+                remaining,
+                static_cast<size_t>((std::numeric_limits<unsigned int>::max)())
+            );
             result = zipWriteInFileInZip(zipFile_, p, static_cast<unsigned int>(chunk));
             if (result != ZIP_OK) {
                 zipCloseFileInZip(zipFile_);

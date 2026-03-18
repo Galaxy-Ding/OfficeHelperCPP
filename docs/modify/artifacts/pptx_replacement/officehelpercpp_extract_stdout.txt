@@ -1,0 +1,4 @@
+﻿[2026-03-17 11:04:23.139] [INFO] [CORE] [START] [PresentationReader::ReadPresentation] 开始读取演示文稿: D:\pythonf\c_sharp_project\demo1\OfficeIntegratedToolNew\temp\�������(����-�ΙC-�B��)-�汾20251120����.pptx
+[2026-03-17 11:04:24.992] [INFO] [CORE] [END] [PresentationReader::ReadPresentation] Finished reading presentation, total slides: 53
+Output JSON: D:\pythonf\c_sharp_project\demo1\OfficeIntegratedToolNew\docs\modify\artifacts\pptx_replacement\�������(����-�ΙC-�B��)-�汾20251120����_officehelpercpp_extract.json
+Size: 4024.56 KB

@@ -1,4 +1,5 @@
 #include "api/office_helper_wrapper.hpp"
+#include "api/pptx_renderer.hpp"
 #include "utils/file_io.hpp"
 
 #include <algorithm>
@@ -253,10 +254,52 @@ static void TestPptxCanonicalJsonRoundtripSemantic() {
     std::cout << "  pass" << std::endl;
 }
 
+static void TestPptxRenderPng_NoCom_BestEffort() {
+    std::cout << "[PP-RENDER-001] PPTX render-pptx (LibreOffice, best-effort)..." << std::endl;
+
+    const std::filesystem::path inputPptx = GetFirstPptxAssetAsciiCopy();
+    OH_REQUIRE(std::filesystem::exists(inputPptx));
+
+    const std::filesystem::path outDir = GetTempTestDir() / "render_out";
+    if (std::filesystem::exists(outDir)) {
+        std::filesystem::remove_all(outDir);
+    }
+    std::filesystem::create_directories(outDir);
+
+    PptxRenderOptions opt;
+    opt.engine = "libreoffice";
+    opt.timeout_sec = 120; // keep unit tests bounded
+
+    std::string reportText;
+    const bool ok = PptxRenderer::RenderToDirectory(inputPptx.string(), outDir.string(), opt, &reportText);
+    if (!ok) {
+        nlohmann::json r = nlohmann::json::parse(reportText, nullptr, false);
+        if (!r.is_discarded() && r.value("error_code", "") == "soffice_not_found") {
+            std::cout << "  SKIP (LibreOffice not available)\n";
+            return;
+        }
+        std::cerr << "  render failed; report:\n" << reportText << "\n";
+        OH_REQUIRE(false);
+    }
+
+    OH_REQUIRE(std::filesystem::exists(outDir / "render_report.json"));
+    OH_REQUIRE(std::filesystem::exists(outDir / "engine_name_version.txt"));
+    OH_REQUIRE(std::filesystem::exists(outDir / "stdout.txt"));
+    OH_REQUIRE(std::filesystem::exists(outDir / "stderr.txt"));
+
+    const std::filesystem::path rendered = outDir / "rendered";
+    OH_REQUIRE(std::filesystem::exists(rendered));
+    OH_REQUIRE(std::filesystem::exists(rendered / "slide-001.png"));
+    OH_REQUIRE(std::filesystem::file_size(rendered / "slide-001.png") > 0);
+
+    std::cout << "  pass" << std::endl;
+}
+
 int main() {
     std::cout << "=== PPTX Roundtrip Unit Tests ===" << std::endl;
     try {
         TestPptxCanonicalJsonRoundtripSemantic();
+        TestPptxRenderPng_NoCom_BestEffort();
         std::cout << "=== All PPTX roundtrip tests passed! ===" << std::endl;
         return 0;
     } catch (const std::exception& ex) {

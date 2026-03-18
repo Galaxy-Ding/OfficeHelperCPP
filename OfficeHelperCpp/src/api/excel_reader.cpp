@@ -4,13 +4,17 @@
 #include "utils/path_compat.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <pugixml.hpp>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 namespace OfficeHelper {
@@ -722,9 +726,27 @@ std::vector<std::string> ParseSharedStrings(const std::string& xml) {
     }
 
     pugi::xml_document doc;
-    if (!doc.load_string(xml.c_str())) {
+    // sharedStrings.xml may rely on xml:space="preserve" and whitespace-only <t> nodes.
+    // Preserve whitespace-only PCData so " " is not lost.
+    if (!doc.load_string(xml.c_str(), pugi::parse_default | pugi::parse_ws_pcdata)) {
         return result;
     }
+
+    // Collect <t> text nodes in document order.
+    // NOTE: sharedStrings richText uses <si><r><t>...</t></r>..., and order matters.
+    // The previous stack-based traversal was LIFO and could reverse concatenation order.
+    auto appendTextInOrder = [&](auto&& self, pugi::xml_node node, std::string& out) -> void {
+        if (!node) {
+            return;
+        }
+        if (GetLocalName(node.name()) == "t") {
+            out += node.text().as_string();
+            return;
+        }
+        for (pugi::xml_node child : node.children()) {
+            self(self, child, out);
+        }
+    };
 
     pugi::xml_node root = doc.document_element();
     for (pugi::xml_node si : root.children()) {
@@ -733,26 +755,846 @@ std::vector<std::string> ParseSharedStrings(const std::string& xml) {
         }
 
         std::string value;
-        std::vector<pugi::xml_node> stack;
-        stack.push_back(si);
-        while (!stack.empty()) {
-            pugi::xml_node node = stack.back();
-            stack.pop_back();
-
-            if (GetLocalName(node.name()) == "t") {
-                value += node.text().as_string();
-            }
-
-            for (pugi::xml_node child : node.children()) {
-                stack.push_back(child);
-            }
-        }
+        appendTextInOrder(appendTextInOrder, si, value);
 
         result.push_back(std::move(value));
     }
 
     return result;
 }
+
+// ==================== Excel Formula Evaluation (subset) ====================
+
+enum class ExcelValueType {
+    Blank,
+    Number,
+    String,
+    Boolean,
+    Error
+};
+
+struct ExcelValue {
+    ExcelValueType type = ExcelValueType::Blank;
+    double number = 0.0;
+    bool boolean = false;
+    std::string text;
+
+    static ExcelValue Blank() { return ExcelValue{}; }
+    static ExcelValue Number(double v) {
+        ExcelValue out;
+        out.type = ExcelValueType::Number;
+        out.number = v;
+        return out;
+    }
+    static ExcelValue Boolean(bool v) {
+        ExcelValue out;
+        out.type = ExcelValueType::Boolean;
+        out.boolean = v;
+        return out;
+    }
+    static ExcelValue String(std::string v) {
+        ExcelValue out;
+        out.type = ExcelValueType::String;
+        out.text = std::move(v);
+        return out;
+    }
+    static ExcelValue Error(std::string msg) {
+        ExcelValue out;
+        out.type = ExcelValueType::Error;
+        out.text = std::move(msg);
+        return out;
+    }
+
+    bool IsError() const { return type == ExcelValueType::Error; }
+};
+
+static std::optional<double> TryParseDouble(const std::string& s) {
+    if (s.empty()) {
+        return std::nullopt;
+    }
+    try {
+        size_t idx = 0;
+        double v = std::stod(s, &idx);
+        if (idx != s.size()) {
+            return std::nullopt;
+        }
+        if (!std::isfinite(v)) {
+            return std::nullopt;
+        }
+        return v;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+static double ToNumberOrZero(const ExcelValue& v) {
+    switch (v.type) {
+        case ExcelValueType::Number:
+            return std::isfinite(v.number) ? v.number : 0.0;
+        case ExcelValueType::Boolean:
+            return v.boolean ? 1.0 : 0.0;
+        case ExcelValueType::String: {
+            auto parsed = TryParseDouble(v.text);
+            return parsed ? *parsed : 0.0;
+        }
+        case ExcelValueType::Blank:
+            return 0.0;
+        case ExcelValueType::Error:
+            return 0.0;
+    }
+    return 0.0;
+}
+
+static bool ToBool(const ExcelValue& v) {
+    switch (v.type) {
+        case ExcelValueType::Boolean:
+            return v.boolean;
+        case ExcelValueType::Number:
+            return v.number != 0.0;
+        case ExcelValueType::String:
+            return !v.text.empty();
+        case ExcelValueType::Blank:
+            return false;
+        case ExcelValueType::Error:
+            return false;
+    }
+    return false;
+}
+
+static std::string ToText(const ExcelValue& v) {
+    switch (v.type) {
+        case ExcelValueType::String:
+            return v.text;
+        case ExcelValueType::Boolean:
+            return v.boolean ? "TRUE" : "FALSE";
+        case ExcelValueType::Number: {
+            std::ostringstream oss;
+            oss << v.number;
+            return oss.str();
+        }
+        case ExcelValueType::Blank:
+            return "";
+        case ExcelValueType::Error:
+            return v.text;
+    }
+    return "";
+}
+
+struct ExcelRawCell {
+    std::string t;
+    std::string v;
+    std::string f;
+    std::optional<std::string> resolvedText; // for t="s" or inlineStr
+    bool hasStyle = false;
+    int styleIndex = 0;
+};
+
+enum class FormulaTokenType {
+    End,
+    Number,
+    DblQuotedString,
+    Identifier,
+    SheetName, // single-quoted: 'Sheet Name'
+    CellRef,
+    Plus,
+    Minus,
+    Mul,
+    Div,
+    LParen,
+    RParen,
+    Comma,
+    Colon,
+    Bang,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge
+};
+
+struct FormulaToken {
+    FormulaTokenType type = FormulaTokenType::End;
+    std::string text;
+};
+
+static bool IsIdentStart(unsigned char c) {
+    return (std::isalpha(c) != 0) || c == '_' || c == '.';
+}
+
+static bool IsIdentChar(unsigned char c) {
+    return (std::isalnum(c) != 0) || c == '_' || c == '.';
+}
+
+static bool LooksLikeCellRef(const std::string& s) {
+    // Accept A1, $A$1, AA10
+    size_t i = 0;
+    while (i < s.size() && s[i] == '$') ++i;
+    size_t letters = 0;
+    while (i < s.size() && std::isalpha(static_cast<unsigned char>(s[i])) != 0) {
+        ++i;
+        ++letters;
+    }
+    if (letters == 0) return false;
+    while (i < s.size() && s[i] == '$') ++i;
+    size_t digits = 0;
+    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i])) != 0) {
+        ++i;
+        ++digits;
+    }
+    return digits > 0 && i == s.size();
+}
+
+class FormulaLexer {
+public:
+    explicit FormulaLexer(const std::string& input) : s_(input) {}
+
+    FormulaToken Next() {
+        SkipWs();
+        if (pos_ >= s_.size()) {
+            return {FormulaTokenType::End, ""};
+        }
+
+        const char ch = s_[pos_];
+        // Sheet name: '...'
+        if (ch == '\'') {
+            return ReadSheetName();
+        }
+        // Double-quoted string: "..."
+        if (ch == '"') {
+            return ReadDblQuotedString();
+        }
+
+        // Operators / punctuation.
+        if (ch == '+') { ++pos_; return {FormulaTokenType::Plus, "+"}; }
+        if (ch == '-') { ++pos_; return {FormulaTokenType::Minus, "-"}; }
+        if (ch == '*') { ++pos_; return {FormulaTokenType::Mul, "*"}; }
+        if (ch == '/') { ++pos_; return {FormulaTokenType::Div, "/"}; }
+        if (ch == '(') { ++pos_; return {FormulaTokenType::LParen, "("}; }
+        if (ch == ')') { ++pos_; return {FormulaTokenType::RParen, ")"}; }
+        if (ch == ',') { ++pos_; return {FormulaTokenType::Comma, ","}; }
+        if (ch == ':') { ++pos_; return {FormulaTokenType::Colon, ":"}; }
+        if (ch == '!') { ++pos_; return {FormulaTokenType::Bang, "!"}; }
+        if (ch == '=') { ++pos_; return {FormulaTokenType::Eq, "="}; }
+        if (ch == '<') {
+            if (pos_ + 1 < s_.size() && s_[pos_ + 1] == '>') { pos_ += 2; return {FormulaTokenType::Ne, "<>"}; }
+            if (pos_ + 1 < s_.size() && s_[pos_ + 1] == '=') { pos_ += 2; return {FormulaTokenType::Le, "<="}; }
+            ++pos_; return {FormulaTokenType::Lt, "<"};
+        }
+        if (ch == '>') {
+            if (pos_ + 1 < s_.size() && s_[pos_ + 1] == '=') { pos_ += 2; return {FormulaTokenType::Ge, ">="}; }
+            ++pos_; return {FormulaTokenType::Gt, ">"};
+        }
+
+        // Number (simple)
+        if (std::isdigit(static_cast<unsigned char>(ch)) != 0 || ch == '.') {
+            return ReadNumber();
+        }
+
+        // Identifier or cell ref.
+        if (IsIdentStart(static_cast<unsigned char>(ch)) || ch == '$') {
+            return ReadIdentifierOrCellRef();
+        }
+
+        // Unknown character: skip and return End to avoid infinite loops.
+        ++pos_;
+        return {FormulaTokenType::End, ""};
+    }
+
+private:
+    void SkipWs() {
+        while (pos_ < s_.size() && (s_[pos_] == ' ' || s_[pos_] == '\t' || s_[pos_] == '\r' || s_[pos_] == '\n')) {
+            ++pos_;
+        }
+    }
+
+    FormulaToken ReadNumber() {
+        const size_t start = pos_;
+        bool dotSeen = false;
+        if (s_[pos_] == '.') {
+            dotSeen = true;
+            ++pos_;
+        }
+        while (pos_ < s_.size()) {
+            const char c = s_[pos_];
+            if (std::isdigit(static_cast<unsigned char>(c)) != 0) {
+                ++pos_;
+                continue;
+            }
+            if (c == '.' && !dotSeen) {
+                dotSeen = true;
+                ++pos_;
+                continue;
+            }
+            break;
+        }
+        return {FormulaTokenType::Number, s_.substr(start, pos_ - start)};
+    }
+
+    FormulaToken ReadIdentifierOrCellRef() {
+        const size_t start = pos_;
+        if (s_[pos_] == '$') {
+            ++pos_;
+        }
+        while (pos_ < s_.size() && IsIdentChar(static_cast<unsigned char>(s_[pos_]))) {
+            ++pos_;
+        }
+        // Allow $ in between for absolute refs.
+        if (pos_ < s_.size() && s_[pos_] == '$') {
+            ++pos_;
+        }
+        while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_])) != 0) {
+            ++pos_;
+        }
+        const std::string text = s_.substr(start, pos_ - start);
+        if (LooksLikeCellRef(text)) {
+            return {FormulaTokenType::CellRef, text};
+        }
+        return {FormulaTokenType::Identifier, text};
+    }
+
+    FormulaToken ReadSheetName() {
+        // Excel sheet quoting: 'Sheet''Name'!A1
+        ++pos_; // skip opening '
+        std::string out;
+        while (pos_ < s_.size()) {
+            const char c = s_[pos_];
+            if (c == '\'') {
+                if (pos_ + 1 < s_.size() && s_[pos_ + 1] == '\'') {
+                    out.push_back('\'');
+                    pos_ += 2;
+                    continue;
+                }
+                ++pos_; // closing '
+                break;
+            }
+            out.push_back(c);
+            ++pos_;
+        }
+        return {FormulaTokenType::SheetName, out};
+    }
+
+    FormulaToken ReadDblQuotedString() {
+        ++pos_; // skip opening "
+        std::string out;
+        while (pos_ < s_.size()) {
+            const char c = s_[pos_];
+            if (c == '"') {
+                if (pos_ + 1 < s_.size() && s_[pos_ + 1] == '"') {
+                    out.push_back('"');
+                    pos_ += 2;
+                    continue;
+                }
+                ++pos_;
+                break;
+            }
+            out.push_back(c);
+            ++pos_;
+        }
+        return {FormulaTokenType::DblQuotedString, out};
+    }
+
+    const std::string& s_;
+    size_t pos_ = 0;
+};
+
+struct FormulaRef {
+    std::string sheet; // may be empty: current sheet
+    std::string cell;  // A1
+};
+
+struct FormulaRange {
+    std::string sheet;
+    std::string a1;
+    std::string a2;
+};
+
+struct FormulaNode;
+using FormulaNodePtr = std::unique_ptr<FormulaNode>;
+
+struct FormulaNode {
+    enum class Kind { Number, String, Ref, Range, Unary, Binary, Func } kind = Kind::Number;
+
+    // Number
+    double number = 0.0;
+    // String
+    std::string text;
+    // Ref/Range
+    FormulaRef ref;
+    FormulaRange range;
+    // Unary/Binary
+    FormulaTokenType op = FormulaTokenType::End;
+    FormulaNodePtr left;
+    FormulaNodePtr right;
+    // Func
+    std::string funcName;
+    std::vector<FormulaNodePtr> args;
+};
+
+class FormulaParser {
+public:
+    explicit FormulaParser(const std::string& input) : lex_(input) {
+        cur_ = lex_.Next();
+    }
+
+    FormulaNodePtr ParseExpression() { return ParseComparison(); }
+
+private:
+    FormulaNodePtr ParseComparison() {
+        auto node = ParseAddSub();
+        while (cur_.type == FormulaTokenType::Eq ||
+               cur_.type == FormulaTokenType::Ne ||
+               cur_.type == FormulaTokenType::Lt ||
+               cur_.type == FormulaTokenType::Le ||
+               cur_.type == FormulaTokenType::Gt ||
+               cur_.type == FormulaTokenType::Ge) {
+            FormulaTokenType op = cur_.type;
+            Consume(cur_.type);
+            auto rhs = ParseAddSub();
+            auto out = std::make_unique<FormulaNode>();
+            out->kind = FormulaNode::Kind::Binary;
+            out->op = op;
+            out->left = std::move(node);
+            out->right = std::move(rhs);
+            node = std::move(out);
+        }
+        return node;
+    }
+
+    FormulaNodePtr ParseAddSub() {
+        auto node = ParseMulDiv();
+        while (cur_.type == FormulaTokenType::Plus || cur_.type == FormulaTokenType::Minus) {
+            FormulaTokenType op = cur_.type;
+            Consume(cur_.type);
+            auto rhs = ParseMulDiv();
+            auto out = std::make_unique<FormulaNode>();
+            out->kind = FormulaNode::Kind::Binary;
+            out->op = op;
+            out->left = std::move(node);
+            out->right = std::move(rhs);
+            node = std::move(out);
+        }
+        return node;
+    }
+
+    FormulaNodePtr ParseMulDiv() {
+        auto node = ParseUnary();
+        while (cur_.type == FormulaTokenType::Mul || cur_.type == FormulaTokenType::Div) {
+            FormulaTokenType op = cur_.type;
+            Consume(cur_.type);
+            auto rhs = ParseUnary();
+            auto out = std::make_unique<FormulaNode>();
+            out->kind = FormulaNode::Kind::Binary;
+            out->op = op;
+            out->left = std::move(node);
+            out->right = std::move(rhs);
+            node = std::move(out);
+        }
+        return node;
+    }
+
+    FormulaNodePtr ParseUnary() {
+        if (cur_.type == FormulaTokenType::Plus || cur_.type == FormulaTokenType::Minus) {
+            FormulaTokenType op = cur_.type;
+            Consume(cur_.type);
+            auto rhs = ParseUnary();
+            auto out = std::make_unique<FormulaNode>();
+            out->kind = FormulaNode::Kind::Unary;
+            out->op = op;
+            out->right = std::move(rhs);
+            return out;
+        }
+        return ParsePrimary();
+    }
+
+    FormulaNodePtr ParsePrimary() {
+        if (cur_.type == FormulaTokenType::Number) {
+            auto out = std::make_unique<FormulaNode>();
+            out->kind = FormulaNode::Kind::Number;
+            out->number = TryParseDouble(cur_.text).value_or(0.0);
+            Consume(FormulaTokenType::Number);
+            return out;
+        }
+        if (cur_.type == FormulaTokenType::DblQuotedString) {
+            auto out = std::make_unique<FormulaNode>();
+            out->kind = FormulaNode::Kind::String;
+            out->text = cur_.text;
+            Consume(FormulaTokenType::DblQuotedString);
+            return out;
+        }
+        if (cur_.type == FormulaTokenType::LParen) {
+            Consume(FormulaTokenType::LParen);
+            auto inner = ParseExpression();
+            Consume(FormulaTokenType::RParen);
+            return inner;
+        }
+
+        // SheetName!A1 or Identifier(...) or CellRef or Identifier!A1
+        if (cur_.type == FormulaTokenType::SheetName) {
+            std::string sheet = cur_.text;
+            Consume(FormulaTokenType::SheetName);
+            Consume(FormulaTokenType::Bang);
+            return ParseRefOrRangeWithSheet(sheet);
+        }
+
+        if (cur_.type == FormulaTokenType::Identifier) {
+            std::string name = cur_.text;
+            Consume(FormulaTokenType::Identifier);
+
+            if (cur_.type == FormulaTokenType::Bang) {
+                Consume(FormulaTokenType::Bang);
+                return ParseRefOrRangeWithSheet(name);
+            }
+
+            if (cur_.type == FormulaTokenType::LParen) {
+                auto out = std::make_unique<FormulaNode>();
+                out->kind = FormulaNode::Kind::Func;
+                out->funcName = name;
+                Consume(FormulaTokenType::LParen);
+                if (cur_.type != FormulaTokenType::RParen) {
+                    while (true) {
+                        out->args.push_back(ParseExpression());
+                        if (cur_.type == FormulaTokenType::Comma) {
+                            Consume(FormulaTokenType::Comma);
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                Consume(FormulaTokenType::RParen);
+                return out;
+            }
+
+            // Treat as unrecognized identifier -> blank.
+            auto out = std::make_unique<FormulaNode>();
+            out->kind = FormulaNode::Kind::String;
+            out->text = name;
+            return out;
+        }
+
+        if (cur_.type == FormulaTokenType::CellRef) {
+            return ParseRefOrRangeWithSheet("");
+        }
+
+        // Fallback: consume token and return blank.
+        Consume(cur_.type);
+        auto out = std::make_unique<FormulaNode>();
+        out->kind = FormulaNode::Kind::Number;
+        out->number = 0.0;
+        return out;
+    }
+
+    FormulaNodePtr ParseRefOrRangeWithSheet(const std::string& sheet) {
+        if (cur_.type != FormulaTokenType::CellRef) {
+            auto out = std::make_unique<FormulaNode>();
+            out->kind = FormulaNode::Kind::Number;
+            out->number = 0.0;
+            return out;
+        }
+        std::string a1 = cur_.text;
+        Consume(FormulaTokenType::CellRef);
+        if (cur_.type == FormulaTokenType::Colon) {
+            Consume(FormulaTokenType::Colon);
+            if (cur_.type != FormulaTokenType::CellRef) {
+                auto out = std::make_unique<FormulaNode>();
+                out->kind = FormulaNode::Kind::Range;
+                out->range.sheet = sheet;
+                out->range.a1 = a1;
+                out->range.a2 = a1;
+                return out;
+            }
+            std::string a2 = cur_.text;
+            Consume(FormulaTokenType::CellRef);
+            auto out = std::make_unique<FormulaNode>();
+            out->kind = FormulaNode::Kind::Range;
+            out->range.sheet = sheet;
+            out->range.a1 = a1;
+            out->range.a2 = a2;
+            return out;
+        }
+        auto out = std::make_unique<FormulaNode>();
+        out->kind = FormulaNode::Kind::Ref;
+        out->ref.sheet = sheet;
+        out->ref.cell = a1;
+        return out;
+    }
+
+    void Consume(FormulaTokenType t) {
+        if (cur_.type == t) {
+            cur_ = lex_.Next();
+            return;
+        }
+        // Mismatch: still advance to avoid infinite loops.
+        cur_ = lex_.Next();
+    }
+
+    FormulaLexer lex_;
+    FormulaToken cur_;
+};
+
+static std::string ColumnLettersFromIndex(int colIndex) {
+    if (colIndex <= 0) {
+        return "";
+    }
+    std::string out;
+    int col = colIndex;
+    while (col > 0) {
+        int rem = (col - 1) % 26;
+        out.push_back(static_cast<char>('A' + rem));
+        col = (col - 1) / 26;
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+static std::string CellRefFromRowCol(int row, int col) {
+    return ColumnLettersFromIndex(col) + std::to_string(row);
+}
+
+class ExcelFormulaEvaluator {
+public:
+    ExcelFormulaEvaluator(
+        const std::unordered_map<std::string, std::unordered_map<std::string, ExcelRawCell>>& cellsBySheet
+    ) : cellsBySheet_(cellsBySheet) {}
+
+    ExcelValue EvaluateCell(const std::string& sheet, const std::string& cellRef) {
+        const std::string key = sheet + "!" + NormalizeCellReference(cellRef);
+        auto memoIt = memo_.find(key);
+        if (memoIt != memo_.end()) {
+            return memoIt->second;
+        }
+        if (visiting_.find(key) != visiting_.end()) {
+            return ExcelValue::Error("cycle");
+        }
+        visiting_.insert(key);
+
+        ExcelValue out = EvaluateCellImpl(sheet, cellRef);
+        memo_[key] = out;
+        visiting_.erase(key);
+        return out;
+    }
+
+private:
+    ExcelValue EvaluateCellImpl(const std::string& sheet, const std::string& cellRef) {
+        const auto sheetIt = cellsBySheet_.find(sheet);
+        if (sheetIt == cellsBySheet_.end()) {
+            return ExcelValue::Blank();
+        }
+        const std::string norm = NormalizeCellReference(cellRef);
+        const auto cellIt = sheetIt->second.find(norm);
+        if (cellIt == sheetIt->second.end()) {
+            return ExcelValue::Blank();
+        }
+        const ExcelRawCell& cell = cellIt->second;
+
+        if (!cell.f.empty()) {
+            // Prefer cached value if present.
+            if (!cell.v.empty()) {
+                auto num = TryParseDouble(cell.v);
+                if (num) {
+                    return ExcelValue::Number(*num);
+                }
+                return ExcelValue::String(cell.v);
+            }
+            return EvaluateFormula(sheet, cell.f);
+        }
+
+        if (!cell.t.empty()) {
+            if (cell.t == "s" || cell.t == "inlineStr") {
+                if (cell.resolvedText) {
+                    return ExcelValue::String(*cell.resolvedText);
+                }
+                return ExcelValue::Blank();
+            }
+            if (cell.t == "b") {
+                return ExcelValue::Boolean(cell.v == "1");
+            }
+        }
+
+        if (!cell.v.empty()) {
+            auto num = TryParseDouble(cell.v);
+            if (num) {
+                return ExcelValue::Number(*num);
+            }
+            return ExcelValue::String(cell.v);
+        }
+        return ExcelValue::Blank();
+    }
+
+    ExcelValue EvaluateFormula(const std::string& currentSheet, const std::string& formulaText) {
+        FormulaParser parser(formulaText);
+        auto ast = parser.ParseExpression();
+        return EvalNode(currentSheet, ast.get());
+    }
+
+    ExcelValue EvalNode(const std::string& currentSheet, const FormulaNode* node) {
+        if (!node) {
+            return ExcelValue::Blank();
+        }
+        switch (node->kind) {
+            case FormulaNode::Kind::Number:
+                return ExcelValue::Number(node->number);
+            case FormulaNode::Kind::String:
+                return ExcelValue::String(node->text);
+            case FormulaNode::Kind::Ref: {
+                const std::string sheet = node->ref.sheet.empty() ? currentSheet : node->ref.sheet;
+                return EvaluateCell(sheet, node->ref.cell);
+            }
+            case FormulaNode::Kind::Range: {
+                // A range is only meaningful in functions like SUM; evaluate as 0 for scalar contexts.
+                return ExcelValue::Number(SumRange(node->range.sheet.empty() ? currentSheet : node->range.sheet,
+                                                  node->range.a1, node->range.a2));
+            }
+            case FormulaNode::Kind::Unary: {
+                ExcelValue rhs = EvalNode(currentSheet, node->right.get());
+                const double v = ToNumberOrZero(rhs);
+                if (node->op == FormulaTokenType::Minus) {
+                    return ExcelValue::Number(-v);
+                }
+                return ExcelValue::Number(v);
+            }
+            case FormulaNode::Kind::Binary: {
+                ExcelValue lhs = EvalNode(currentSheet, node->left.get());
+                ExcelValue rhs = EvalNode(currentSheet, node->right.get());
+                return EvalBinary(node->op, lhs, rhs);
+            }
+            case FormulaNode::Kind::Func:
+                return EvalFunc(currentSheet, node->funcName, node->args);
+        }
+        return ExcelValue::Blank();
+    }
+
+    ExcelValue EvalBinary(FormulaTokenType op, const ExcelValue& lhs, const ExcelValue& rhs) {
+        if (op == FormulaTokenType::Plus) {
+            return ExcelValue::Number(ToNumberOrZero(lhs) + ToNumberOrZero(rhs));
+        }
+        if (op == FormulaTokenType::Minus) {
+            return ExcelValue::Number(ToNumberOrZero(lhs) - ToNumberOrZero(rhs));
+        }
+        if (op == FormulaTokenType::Mul) {
+            return ExcelValue::Number(ToNumberOrZero(lhs) * ToNumberOrZero(rhs));
+        }
+        if (op == FormulaTokenType::Div) {
+            const double denom = ToNumberOrZero(rhs);
+            if (denom == 0.0) {
+                return ExcelValue::Error("div0");
+            }
+            return ExcelValue::Number(ToNumberOrZero(lhs) / denom);
+        }
+
+        // Comparisons.
+        const auto ln = (lhs.type == ExcelValueType::Number) ? std::optional<double>(lhs.number) : std::nullopt;
+        const auto rn = (rhs.type == ExcelValueType::Number) ? std::optional<double>(rhs.number) : std::nullopt;
+        const bool bothNumeric = ln.has_value() && rn.has_value();
+        if (bothNumeric) {
+            const double a = *ln;
+            const double b = *rn;
+            switch (op) {
+                case FormulaTokenType::Eq: return ExcelValue::Boolean(a == b);
+                case FormulaTokenType::Ne: return ExcelValue::Boolean(a != b);
+                case FormulaTokenType::Lt: return ExcelValue::Boolean(a < b);
+                case FormulaTokenType::Le: return ExcelValue::Boolean(a <= b);
+                case FormulaTokenType::Gt: return ExcelValue::Boolean(a > b);
+                case FormulaTokenType::Ge: return ExcelValue::Boolean(a >= b);
+                default: break;
+            }
+        }
+
+        const std::string a = ToText(lhs);
+        const std::string b = ToText(rhs);
+        switch (op) {
+            case FormulaTokenType::Eq: return ExcelValue::Boolean(a == b);
+            case FormulaTokenType::Ne: return ExcelValue::Boolean(a != b);
+            case FormulaTokenType::Lt: return ExcelValue::Boolean(a < b);
+            case FormulaTokenType::Le: return ExcelValue::Boolean(a <= b);
+            case FormulaTokenType::Gt: return ExcelValue::Boolean(a > b);
+            case FormulaTokenType::Ge: return ExcelValue::Boolean(a >= b);
+            default: break;
+        }
+
+        return ExcelValue::Blank();
+    }
+
+    ExcelValue EvalFunc(
+        const std::string& currentSheet,
+        const std::string& rawName,
+        const std::vector<FormulaNodePtr>& args
+    ) {
+        std::string name = rawName;
+        for (auto& c : name) {
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+
+        if (name == "SUM") {
+            double sum = 0.0;
+            for (const auto& a : args) {
+                if (!a) continue;
+                if (a->kind == FormulaNode::Kind::Range) {
+                    const std::string sheet = a->range.sheet.empty() ? currentSheet : a->range.sheet;
+                    sum += SumRange(sheet, a->range.a1, a->range.a2);
+                } else {
+                    sum += ToNumberOrZero(EvalNode(currentSheet, a.get()));
+                }
+            }
+            return ExcelValue::Number(sum);
+        }
+
+        if (name == "IF") {
+            if (args.empty()) {
+                return ExcelValue::Blank();
+            }
+            const bool cond = ToBool(EvalNode(currentSheet, args[0].get()));
+            if (cond) {
+                if (args.size() >= 2) {
+                    return EvalNode(currentSheet, args[1].get());
+                }
+                return ExcelValue::Boolean(true);
+            }
+            if (args.size() >= 3) {
+                return EvalNode(currentSheet, args[2].get());
+            }
+            return ExcelValue::Boolean(false);
+        }
+
+        if (name == "CEILING") {
+            if (args.empty()) {
+                return ExcelValue::Blank();
+            }
+            const double num = ToNumberOrZero(EvalNode(currentSheet, args[0].get()));
+            const double sig = (args.size() >= 2) ? ToNumberOrZero(EvalNode(currentSheet, args[1].get())) : 1.0;
+            if (sig == 0.0) {
+                return ExcelValue::Number(0.0);
+            }
+            const double q = num / sig;
+            return ExcelValue::Number(std::ceil(q) * sig);
+        }
+
+        return ExcelValue::Blank();
+    }
+
+    double SumRange(const std::string& sheet, const std::string& a1, const std::string& a2) {
+        int r1 = 0, c1 = 0, r2 = 0, c2 = 0;
+        if (!ParseCellReference(a1, r1, c1) || !ParseCellReference(a2, r2, c2)) {
+            return 0.0;
+        }
+        const int rr1 = std::min(r1, r2);
+        const int rr2 = std::max(r1, r2);
+        const int cc1 = std::min(c1, c2);
+        const int cc2 = std::max(c1, c2);
+        double sum = 0.0;
+        for (int r = rr1; r <= rr2; ++r) {
+            for (int c = cc1; c <= cc2; ++c) {
+                const std::string ref = CellRefFromRowCol(r, c);
+                sum += ToNumberOrZero(EvaluateCell(sheet, ref));
+            }
+        }
+        return sum;
+    }
+
+    const std::unordered_map<std::string, std::unordered_map<std::string, ExcelRawCell>>& cellsBySheet_;
+    std::unordered_map<std::string, ExcelValue> memo_;
+    std::unordered_set<std::string> visiting_;
+};
 
 nlohmann::json BuildStylesSummary(const std::string& xml) {
     nlohmann::json summary = nlohmann::json::object();
@@ -943,6 +1785,7 @@ bool ExcelReader::Load(const std::string& filePath, const ExcelReadOptions& opti
 
     const int semanticLevel = ParseSemanticLevel(options.profile);
     const bool semanticEnabled = (semanticLevel >= 1);
+    const bool formulaEvalEnabled = semanticEnabled && options.evaluate_formulas;
     if (semanticEnabled) {
         workbook["semantic_profile"] = options.profile;
     }
@@ -967,9 +1810,17 @@ bool ExcelReader::Load(const std::string& filePath, const ExcelReadOptions& opti
     std::unordered_map<std::string, nlohmann::json> chartsByXmlPath;
 
     std::vector<std::string> sharedStrings;
-    if (semanticEnabled && options.resolve_shared_strings && workbook.value("has_shared_strings", false)) {
+    if (semanticEnabled &&
+        workbook.value("has_shared_strings", false) &&
+        (options.resolve_shared_strings || formulaEvalEnabled)) {
         sharedStrings = ParseSharedStrings(archive.ReadFile("xl/sharedStrings.xml"));
     }
+
+    // Formula evaluation requires a workbook-wide cell index (including cells outside include_ranges).
+    std::unordered_map<std::string, std::unordered_map<std::string, ExcelRawCell>> evalCellsBySheet;
+    int formulaCellsWithoutCachedValue = 0; // observed in output (included ranges + max-cells limit)
+    int formulaCellsEvaluated = 0;
+    int formulaCellsEvalErrors = 0;
 
     if (semanticEnabled && workbook.value("has_styles", false)) {
         const nlohmann::json stylesSummary = BuildStylesSummary(archive.ReadFile("xl/styles.xml"));
@@ -1052,12 +1903,14 @@ bool ExcelReader::Load(const std::string& filePath, const ExcelReadOptions& opti
         hasDrawingsBySheetTag = hasDrawingsBySheetTag || tags["drawing"].get<bool>();
         hasFormulas = hasFormulas || (formulaCount > 0);
 
-        if (sheetIsIncludedForSemantic(info) && !xml.empty()) {
+        const bool includeForOutput = sheetIsIncludedForSemantic(info);
+        const bool includeForEval = formulaEvalEnabled;
+        if ((includeForOutput || includeForEval) && !xml.empty()) {
             pugi::xml_document doc;
             if (doc.load_string(xml.c_str())) {
                 const std::vector<CellRange>* ranges = nullptr;
                 std::vector<CellRange> emptyRanges;
-                if (!rangesBySheetName.empty() && !info.name.empty()) {
+                if (includeForOutput && !rangesBySheetName.empty() && !info.name.empty()) {
                     auto it = rangesBySheetName.find(info.name);
                     if (it != rangesBySheetName.end()) {
                         ranges = &it->second;
@@ -1081,7 +1934,13 @@ bool ExcelReader::Load(const std::string& filePath, const ExcelReadOptions& opti
 
                 pugi::xml_node worksheetNode = doc.document_element();
                 if (worksheetNode && GetLocalName(worksheetNode.name()) == "worksheet") {
-                    nlohmann::json cells = nlohmann::json::object();
+                    nlohmann::json cells = nlohmann::json::object(); // output-only
+
+                    const std::string sheetKey = !info.name.empty() ? info.name : info.path;
+                    std::unordered_map<std::string, ExcelRawCell>* evalSheetCells = nullptr;
+                    if (includeForEval && !sheetKey.empty()) {
+                        evalSheetCells = &evalCellsBySheet[sheetKey];
+                    }
 
                     std::unordered_map<std::string, RelationshipEntry> sheetRels;
                     bool sheetRelsLoaded = false;
@@ -1097,7 +1956,7 @@ bool ExcelReader::Load(const std::string& filePath, const ExcelReadOptions& opti
 
                     pugi::xml_node sheetDataNode = FindChildByLocalName(worksheetNode, "sheetData");
                     if (sheetDataNode) {
-                        int parsedCellCount = 0;
+                        int parsedOutputCellCount = 0;
                         const int kDefaultMaxCellsPerSheet = 200000;
                         const int kMaxCellsPerSheet = (options.max_cells_per_sheet > 0)
                                                           ? options.max_cells_per_sheet
@@ -1114,68 +1973,106 @@ bool ExcelReader::Load(const std::string& filePath, const ExcelReadOptions& opti
                                 }
 
                                 const std::string cellRef = NormalizeCellReference(cellNode.attribute("r").as_string(""));
-                                int r = 0;
-                                int c = 0;
-                                if (cellRef.empty() || !ParseCellReference(cellRef, r, c)) {
-                                    continue;
-                                }
-                                if (!cellAllowed(r, c)) {
+                                if (cellRef.empty()) {
                                     continue;
                                 }
 
-                                nlohmann::json cell = nlohmann::json::object();
-                                const std::string t = cellNode.attribute("t").as_string("");
-                                if (!t.empty()) {
-                                    cell["t"] = t;
-                                }
-
+                                ExcelRawCell raw;
+                                raw.t = cellNode.attribute("t").as_string("");
                                 if (cellNode.attribute("s")) {
-                                    cell["s"] = cellNode.attribute("s").as_int(0);
+                                    raw.hasStyle = true;
+                                    raw.styleIndex = cellNode.attribute("s").as_int(0);
                                 }
 
                                 pugi::xml_node fNode = FindChildByLocalName(cellNode, "f");
                                 if (fNode) {
-                                    cell["f"] = fNode.text().as_string();
+                                    raw.f = fNode.text().as_string();
                                 }
 
                                 pugi::xml_node vNode = FindChildByLocalName(cellNode, "v");
                                 if (vNode) {
-                                    cell["v"] = vNode.text().as_string();
+                                    raw.v = vNode.text().as_string();
                                 }
 
-                                if (t == "s" && options.resolve_shared_strings && cell.contains("v") && cell["v"].is_string()) {
+                                // Resolve basic string values for evaluator (and optionally output).
+                                if (raw.t == "s" && !raw.v.empty()) {
                                     int idx = -1;
                                     try {
-                                        idx = std::stoi(cell["v"].get<std::string>());
+                                        idx = std::stoi(raw.v);
                                     } catch (...) {
                                         idx = -1;
                                     }
                                     if (idx >= 0 && idx < static_cast<int>(sharedStrings.size())) {
-                                        cell["value"] = sharedStrings[static_cast<size_t>(idx)];
+                                        raw.resolvedText = sharedStrings[static_cast<size_t>(idx)];
                                     }
-                                } else if (t == "inlineStr") {
+                                } else if (raw.t == "inlineStr") {
                                     pugi::xml_node isNode = FindChildByLocalName(cellNode, "is");
                                     if (isNode) {
                                         pugi::xml_node tNode = FindChildByLocalName(isNode, "t");
                                         if (tNode) {
-                                            cell["value"] = tNode.text().as_string();
+                                            raw.resolvedText = tNode.text().as_string();
                                         }
                                     }
                                 }
 
-                                cells[cellRef] = std::move(cell);
-                                ++parsedCellCount;
-                                if (parsedCellCount >= kMaxCellsPerSheet) {
-                                    break;
+                                if (evalSheetCells != nullptr) {
+                                    (*evalSheetCells)[cellRef] = raw;
+                                }
+
+                                bool outputLimitReached = (parsedOutputCellCount >= kMaxCellsPerSheet);
+                                if (includeForOutput && !outputLimitReached) {
+                                    int r = 0;
+                                    int c = 0;
+                                    if (!ParseCellReference(cellRef, r, c)) {
+                                        continue;
+                                    }
+                                    if (!cellAllowed(r, c)) {
+                                        continue;
+                                    }
+
+                                    nlohmann::json cell = nlohmann::json::object();
+                                    if (!raw.t.empty()) {
+                                        cell["t"] = raw.t;
+                                    }
+                                    if (raw.hasStyle) {
+                                        cell["s"] = raw.styleIndex;
+                                    }
+                                    if (!raw.f.empty()) {
+                                        cell["f"] = raw.f;
+                                    }
+                                    if (!raw.v.empty()) {
+                                        cell["v"] = raw.v;
+                                    }
+                                    if (!raw.f.empty() && raw.v.empty()) {
+                                        ++formulaCellsWithoutCachedValue;
+                                    }
+
+                                    if (raw.t == "s" && options.resolve_shared_strings && raw.resolvedText) {
+                                        cell["value"] = *raw.resolvedText;
+                                    } else if (raw.t == "inlineStr" && raw.resolvedText) {
+                                        cell["value"] = *raw.resolvedText;
+                                    } else if (!raw.f.empty() && !raw.v.empty() && !cell.contains("value")) {
+                                        // For formula cells with cached <v>, prefer exposing a parsed value directly.
+                                        // (When <v> is missing, best-effort evaluation happens in a post-pass.)
+                                        auto num = TryParseDouble(raw.v);
+                                        if (num) {
+                                            cell["value"] = *num;
+                                        } else {
+                                            cell["value"] = raw.v;
+                                        }
+                                    }
+
+                                    cells[cellRef] = std::move(cell);
+                                    ++parsedOutputCellCount;
                                 }
                             }
-                            if (parsedCellCount >= kMaxCellsPerSheet) {
+                            if (!includeForEval && includeForOutput && parsedOutputCellCount >= kMaxCellsPerSheet) {
                                 break;
                             }
                         }
                     }
 
-                    if (!cells.empty()) {
+                    if (includeForOutput && !cells.empty()) {
                         sheet["cells"] = std::move(cells);
                     }
 
@@ -1775,6 +2672,70 @@ bool ExcelReader::Load(const std::string& filePath, const ExcelReadOptions& opti
         sheets.push_back(std::move(sheet));
     }
 
+    // Best-effort formula evaluation for cells without cached <v> values.
+    // NOTE: This only fills the output JSON; it does not modify the underlying XLSX.
+    if (formulaEvalEnabled && formulaCellsWithoutCachedValue > 0 && !evalCellsBySheet.empty()) {
+        ExcelFormulaEvaluator evaluator(evalCellsBySheet);
+
+        for (auto& sheet : sheets) {
+            if (!sheet.is_object()) {
+                continue;
+            }
+            if (!sheet.contains("cells") || !sheet["cells"].is_object()) {
+                continue;
+            }
+
+            const std::string sheetKey =
+                sheet.value("sheet_name", std::string{}) != ""
+                    ? sheet.value("sheet_name", std::string{})
+                    : sheet.value("xml_path", std::string{});
+            if (sheetKey.empty()) {
+                continue;
+            }
+
+            auto& cells = sheet["cells"];
+            for (auto it = cells.begin(); it != cells.end(); ++it) {
+                auto& cell = it.value();
+                if (!cell.is_object()) {
+                    continue;
+                }
+                if (!cell.contains("f")) {
+                    continue;
+                }
+                if (cell.contains("value")) {
+                    continue;
+                }
+
+                const std::string cellRef = it.key();
+                const ExcelValue v = evaluator.EvaluateCell(sheetKey, cellRef);
+                if (v.type == ExcelValueType::Error) {
+                    ++formulaCellsEvalErrors;
+                    continue;
+                }
+
+                switch (v.type) {
+                    case ExcelValueType::Number:
+                        cell["value"] = v.number;
+                        ++formulaCellsEvaluated;
+                        break;
+                    case ExcelValueType::Boolean:
+                        cell["value"] = v.boolean;
+                        ++formulaCellsEvaluated;
+                        break;
+                    case ExcelValueType::String:
+                        cell["value"] = v.text;
+                        ++formulaCellsEvaluated;
+                        break;
+                    case ExcelValueType::Blank:
+                        break;
+                    case ExcelValueType::Error:
+                        // handled above
+                        break;
+                }
+            }
+        }
+    }
+
     if (semanticLevel >= 5) {
         // Charts summary (dedup by part path; stable ordering by xml_path).
         if (!chartsByXmlPath.empty()) {
@@ -1924,6 +2885,11 @@ bool ExcelReader::Load(const std::string& filePath, const ExcelReadOptions& opti
     featureFlags["has_hyperlinks"] = hasHyperlinks;
     featureFlags["has_auto_filter"] = hasAutoFilter;
     featureFlags["has_formulas"] = hasFormulas;
+    featureFlags["formula_eval_enabled"] = formulaEvalEnabled;
+    featureFlags["has_formulas_without_cached_values"] = (formulaCellsWithoutCachedValue > 0);
+    featureFlags["formula_cells_without_cached_value"] = formulaCellsWithoutCachedValue;
+    featureFlags["formula_cells_evaluated"] = formulaCellsEvaluated;
+    featureFlags["formula_cells_eval_errors"] = formulaCellsEvalErrors;
     featureFlags["has_comments"] = !FindByPrefix(fileList, "xl/comments").empty();
     featureFlags["has_threaded_comments"] = !FindByPrefix(fileList, "xl/threadedComments").empty();
     featureFlags["has_drawings"] = hasDrawingsBySheetTag || !FindByPrefix(fileList, "xl/drawings/").empty();

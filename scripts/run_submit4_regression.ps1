@@ -21,11 +21,20 @@ function Resolve-RepoRoot {
 
 function Resolve-DefaultExe([string]$repoRoot) {
     $candidates = @(
+        (Join-Path $repoRoot 'OfficeHelperCpp\out\build\codex-vs2022\bin\Release\OfficeHelperCppDemo.exe'),
+        (Join-Path $repoRoot 'OfficeHelperCpp\out\build\x64-Release\bin\Release\OfficeHelperCppDemo.exe'),
         (Join-Path $repoRoot 'OfficeHelperCpp\build_vs2022\bin\Release\OfficeHelperCppDemo.exe'),
         (Join-Path $repoRoot 'OfficeHelperCpp\build\bin\Release\OfficeHelperCppDemo.exe')
     )
     foreach ($p in $candidates) {
         if (Test-Path -LiteralPath $p) { return $p }
+    }
+    $outBuild = Join-Path $repoRoot 'OfficeHelperCpp\out\build'
+    if (Test-Path -LiteralPath $outBuild) {
+        $found = Get-ChildItem -LiteralPath $outBuild -Recurse -File -Filter 'OfficeHelperCppDemo.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like '*\bin\Release\OfficeHelperCppDemo.exe' } |
+            Select-Object -First 1
+        if ($found) { return $found.FullName }
     }
     throw "OfficeHelperCppDemo.exe not found. Checked: $($candidates -join '; ')"
 }

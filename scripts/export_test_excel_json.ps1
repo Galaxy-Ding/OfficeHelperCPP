@@ -36,10 +36,32 @@ function Resolve-RepoRoot {
     return $root.Path
 }
 
+function Resolve-DemoExe([string]$repoRoot, [string]$config) {
+    $candidates = @(
+        (Join-Path $repoRoot "OfficeHelperCpp\\out\\build\\codex-vs2022\\bin\\$config\\OfficeHelperCppDemo.exe"),
+        (Join-Path $repoRoot "OfficeHelperCpp\\build_codex_excel_word\\bin\\$config\\OfficeHelperCppDemo.exe"),
+        (Join-Path $repoRoot "OfficeHelperCpp\\build_vs2022\\bin\\$config\\OfficeHelperCppDemo.exe"),
+        (Join-Path $repoRoot "OfficeHelperCpp\\build\\bin\\$config\\OfficeHelperCppDemo.exe")
+    )
+    foreach ($p in $candidates) {
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+
+    $outBuild = Join-Path $repoRoot 'OfficeHelperCpp\\out\\build'
+    if (Test-Path -LiteralPath $outBuild) {
+        $found = Get-ChildItem -LiteralPath $outBuild -Recurse -File -Filter 'OfficeHelperCppDemo.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\\bin\\$config\\OfficeHelperCppDemo.exe" } |
+            Select-Object -First 1
+        if ($found) { return $found.FullName }
+    }
+
+    throw "OfficeHelperCppDemo.exe not found (config=$config). Set -DemoExePath explicitly."
+}
+
 $repoRoot = Resolve-RepoRoot
 
 if ([string]::IsNullOrWhiteSpace($DemoExePath)) {
-    $DemoExePath = Join-Path $repoRoot "OfficeHelperCpp\\build_codex_excel_word\\bin\\$Config\\OfficeHelperCppDemo.exe"
+    $DemoExePath = Resolve-DemoExe $repoRoot $Config
 }
 
 if (-not (Test-Path -LiteralPath $DemoExePath)) {

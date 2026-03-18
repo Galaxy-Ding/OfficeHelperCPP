@@ -5,6 +5,7 @@
 #include "api/powerpoint_reader.hpp"
 #include "api/powerpoint_writer.hpp"
 #include "api/word_reader.hpp"
+#include "api/word_template_filler.hpp"
 #include "api/word_writer.hpp"
 #include "core/validators/json_diff_validator.hpp"
 #include "utils/base64.hpp"
@@ -1448,6 +1449,50 @@ bool OfficeHelperWrapper::WriteWordFromJson(
     }
 }
 
+bool OfficeHelperWrapper::FillWordTemplate(
+    const std::string& inputDocx,
+    const std::string& outputDocx,
+    const std::string& requestJson,
+    std::string* outReportJson
+) {
+    try {
+        if (inputDocx.empty() || outputDocx.empty() || requestJson.empty()) {
+            if (outReportJson) {
+                *outReportJson = "";
+            }
+            return false;
+        }
+
+        const WordTemplateFillReport report =
+            WordTemplateFiller::FillTemplateFromJson(inputDocx, outputDocx, requestJson);
+        if (outReportJson) {
+            *outReportJson = WordTemplateFiller::ReportToJson(report);
+        }
+        return report.ok;
+    } catch (...) {
+        if (outReportJson) {
+            *outReportJson = "";
+        }
+        return false;
+    }
+}
+
+bool OfficeHelperWrapper::RenderPowerPointToImages(
+    const std::string& filePath,
+    const std::string& outputDir,
+    const PptxRenderOptions& options,
+    std::string* outReportJson
+) {
+    try {
+        if (filePath.empty() || outputDir.empty()) {
+            return false;
+        }
+        return PptxRenderer::RenderToDirectory(filePath, outputDir, options, outReportJson);
+    } catch (...) {
+        return false;
+    }
+}
+
 bool OfficeHelperWrapper::FileExists(const std::string& filePath) {
     return PathCompat::Exists(filePath);
 }
@@ -1465,6 +1510,7 @@ std::string OfficeHelperWrapper::GetLibraryInfo() {
                 {"capabilities", {
             "pptx_read",
             "pptx_write",
+            "pptx_render_no_com",
             "excel_read_stage1",
             "excel_write_stage2_ops_minimal",
             "word_read_stage2_docx_roundtrip_v1",

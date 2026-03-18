@@ -1,0 +1,4 @@
+engine=libreoffice
+soffice_path=D:\myProject_CPlusPlus\OfficeHelperCPlusPlus\LibreOffice_26.2.1_Win_x86-64\SourceDir\LibreOffice\program\soffice.com
+soffice_resolved_from=cli_option
+soffice_version=LibreOffice 26.2.1.2 620(Build:2)

@@ -1,0 +1,37 @@
+{
+  "artifacts": {
+    "engine_name_version": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\docs\\all-test\\render-pptx-20260318-acceptance\\engine_name_version.txt",
+    "render_report": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\docs\\all-test\\render-pptx-20260318-acceptance\\render_report.json",
+    "rendered_dir": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\docs\\all-test\\render-pptx-20260318-acceptance\\rendered",
+    "stderr": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\docs\\all-test\\render-pptx-20260318-acceptance\\stderr.txt",
+    "stdout": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\docs\\all-test\\render-pptx-20260318-acceptance\\stdout.txt"
+  },
+  "duration_ms": 14735,
+  "engine": "libreoffice",
+  "input_pptx": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\test_ppt\\all\\_verify_tmp\\sample_001.pptx",
+  "output_dir": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\docs\\all-test\\render-pptx-20260318-acceptance",
+  "process": {
+    "duration_ms": 13613,
+    "exit_code": 0,
+    "run_error": null,
+    "started": true,
+    "timed_out": false
+  },
+  "renamed_ok": 1,
+  "slide_count": 1,
+  "slides": [
+    {
+      "dst": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\docs\\all-test\\render-pptx-20260318-acceptance\\rendered\\slide-001.png",
+      "index": 1,
+      "ok": true,
+      "src": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\docs\\all-test\\render-pptx-20260318-acceptance\\rendered\\sample_001.png"
+    }
+  ],
+  "soffice_path": "D:\\myProject_CPlusPlus\\OfficeHelperCPlusPlus\\LibreOffice_26.2.1_Win_x86-64\\SourceDir\\LibreOffice\\program\\soffice.com",
+  "soffice_resolved_from": "cli_option",
+  "soffice_version": "LibreOffice 26.2.1.2 620(Build:2)",
+  "soffice_version_exit_code": 0,
+  "soffice_version_query_error": null,
+  "status": "ok",
+  "tool": "PptxRenderer"
+}

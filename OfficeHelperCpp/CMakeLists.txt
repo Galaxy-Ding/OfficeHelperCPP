@@ -227,6 +227,14 @@ if(BUILD_TESTS)
     )
     officehelper_copy_vcpkg_runtime_dlls(OfficeHelperCppTest_WordRoundTrip)
 
+    add_executable(OfficeHelperCppTest_SecurityGuards
+        tests/unit/test_security_guards.cpp
+    )
+    target_link_libraries(OfficeHelperCppTest_SecurityGuards
+        OfficeHelperCpp
+    )
+    officehelper_copy_vcpkg_runtime_dlls(OfficeHelperCppTest_SecurityGuards)
+
     # PPTX canonical JSON -> OpenXML writer -> re-analyze semantic roundtrip
     add_executable(OfficeHelperCppTest_PptxRoundTrip
         tests/unit/test_pptx_roundtrip.cpp
@@ -253,6 +261,30 @@ if(BUILD_TESTS)
         OfficeHelperCpp
     )
     officehelper_copy_vcpkg_runtime_dlls(OfficeHelperCppTest_FontResolver)
+
+    add_executable(OfficeHelperCppTest_CliFunctional
+        tests/integration/test_cli_functional.cpp
+    )
+    target_link_libraries(OfficeHelperCppTest_CliFunctional
+        OfficeHelperCpp
+    )
+    officehelper_copy_vcpkg_runtime_dlls(OfficeHelperCppTest_CliFunctional)
+
+    add_executable(OfficeHelperCppTest_CompatibilitySamples
+        tests/integration/test_compatibility_samples.cpp
+    )
+    target_link_libraries(OfficeHelperCppTest_CompatibilitySamples
+        OfficeHelperCpp
+    )
+    officehelper_copy_vcpkg_runtime_dlls(OfficeHelperCppTest_CompatibilitySamples)
+
+    add_executable(OfficeHelperCppTest_PerformanceSmoke
+        tests/integration/test_performance_smoke.cpp
+    )
+    target_link_libraries(OfficeHelperCppTest_PerformanceSmoke
+        OfficeHelperCpp
+    )
+    officehelper_copy_vcpkg_runtime_dlls(OfficeHelperCppTest_PerformanceSmoke)
 
     # Excel 读取 JSON 功能单元测试（基于 docs/test_excel_tips L1-L5）
     add_executable(OfficeHelperCppTest_ExcelJsonRead

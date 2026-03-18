@@ -1,0 +1,6 @@
+﻿{
+  "task": "word_fill_test",
+  "input_path": "D:\\pythonf\\c_sharp_project\\demo1\\OfficeIntegratedToolNew\\template\\發包規範_20251107.docx",
+  "output_path": "D:\\pythonf\\c_sharp_project\\demo1\\OfficeIntegratedToolNew\\docs\\modify\\artifacts\\word_template_fill\\new_officehelpercpp_wordrunner_filled.docx",
+  "pause_on_exit": false
+}

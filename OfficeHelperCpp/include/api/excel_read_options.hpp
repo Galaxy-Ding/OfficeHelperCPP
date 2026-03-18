@@ -22,6 +22,10 @@ struct ExcelReadOptions {
     // If true, resolve shared string indexes for t="s" into "value".
     bool resolve_shared_strings = true;
 
+    // If true, evaluate formulas for cells without cached <v> values and emit computed "value".
+    // NOTE: This is a best-effort evaluator (subset of Excel formulas). See docs/modify-action/06_requirements.md.
+    bool evaluate_formulas = false;
+
     // Max number of cells parsed per sheet when semantic read is enabled (profile != "skeleton").
     // If <= 0, the reader uses its internal default.
     int max_cells_per_sheet = 200000;

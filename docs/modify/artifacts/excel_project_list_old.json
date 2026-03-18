@@ -1,0 +1,42 @@
+﻿[
+  {
+    "ProjectCode": "/",
+    "SchemeCode": "/",
+    "Name": "6ADLSR框拆裝夾專用機改造DM252",
+    "Action": "改造",
+    "Type": "製程類",
+    "ModificationAction": "中改造"
+  },
+  {
+    "ProjectCode": "WGRDLOVADH-01",
+    "SchemeCode": "WLVOEADLH10",
+    "Name": "68ADWQ框拆裝夾專用機改造DM299",
+    "Action": "改造",
+    "Type": "製程類",
+    "ModificationAction": "中改造"
+  },
+  {
+    "ProjectCode": "CSAA5G2504X-205",
+    "SchemeCode": "WLC104N067y",
+    "Name": "252 Rcam焊接連線世宗自動化(PHM&雲智判)",
+    "Action": "改造",
+    "Type": "製程類",
+    "ModificationAction": "小改造"
+  },
+  {
+    "ProjectCode": "/",
+    "SchemeCode": "abc-123456",
+    "Name": "Fake-方案代码",
+    "Action": "新制",
+    "Type": "製程類",
+    "ModificationAction": ""
+  },
+  {
+    "ProjectCode": "abc-1234567",
+    "SchemeCode": "/",
+    "Name": "Fake-立项编码",
+    "Action": "再制",
+    "Type": "製程類",
+    "ModificationAction": ""
+  }
+]

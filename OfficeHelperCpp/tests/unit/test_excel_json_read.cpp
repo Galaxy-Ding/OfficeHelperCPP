@@ -186,6 +186,176 @@ static bool CreateL1CellSemanticsXlsx(const std::filesystem::path& outputPath) {
     return ok;
 }
 
+/**
+ * RichText sharedStrings order regression (EX-UT-L1-009).
+ * sharedStrings.xml uses <si><r><t>...</t></r> runs where concatenation order must follow document order.
+ */
+static bool CreateL1SharedStringsRichTextXlsx(const std::filesystem::path& outputPath) {
+    if (std::filesystem::exists(outputPath)) {
+        std::filesystem::remove(outputPath);
+    }
+
+    ZipArchiveWriter writer;
+    if (!writer.Create(outputPath.string())) {
+        return false;
+    }
+
+    const char* contentTypes = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+</Types>)OHXML";
+
+    const char* rootRels = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>)OHXML";
+
+    const char* workbookXml = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Sheet1" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>)OHXML";
+
+    const char* workbookRels = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
+</Relationships>)OHXML";
+
+    // sharedStrings: idx 0 should become "Hello World" (order-sensitive, includes preserved whitespace).
+    const char* sharedStringsXml = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1">
+  <si>
+    <r><t>He</t></r>
+    <r><t>llo</t></r>
+    <r><t xml:space="preserve"> </t></r>
+    <r><t>World</t></r>
+  </si>
+</sst>)OHXML";
+
+    const char* sheet1Xml = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>0</v></c>
+    </row>
+  </sheetData>
+</worksheet>)OHXML";
+
+    const char* stylesXml = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="1"><font/></fonts>
+  <fills count="1"><fill/></fills>
+  <borders count="1"><border/></borders>
+  <cellStyleXfs count="1"><xf/></cellStyleXfs>
+  <cellXfs count="1"><xf/></cellXfs>
+</styleSheet>)OHXML";
+
+    const bool ok =
+        writer.WriteFile("[Content_Types].xml", contentTypes) &&
+        writer.WriteFile("_rels/.rels", rootRels) &&
+        writer.WriteFile("xl/workbook.xml", workbookXml) &&
+        writer.WriteFile("xl/_rels/workbook.xml.rels", workbookRels) &&
+        writer.WriteFile("xl/sharedStrings.xml", sharedStringsXml) &&
+        writer.WriteFile("xl/worksheets/sheet1.xml", sheet1Xml) &&
+        writer.WriteFile("xl/styles.xml", stylesXml) &&
+        writer.Close();
+
+    return ok;
+}
+
+/**
+ * Formula evaluation regression (EX-UT-L1-010/011).
+ * Build an XLSX where formula cells omit cached <v> values, including cross-sheet references.
+ */
+static bool CreateL1FormulaNoCachedValueXlsx(const std::filesystem::path& outputPath) {
+    if (std::filesystem::exists(outputPath)) {
+        std::filesystem::remove(outputPath);
+    }
+
+    ZipArchiveWriter writer;
+    if (!writer.Create(outputPath.string())) {
+        return false;
+    }
+
+    const char* contentTypes = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>)OHXML";
+
+    const char* rootRels = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>)OHXML";
+
+    const char* workbookXml = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="S1" sheetId="1" r:id="rId1"/>
+    <sheet name="Second Sheet" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>)OHXML";
+
+    const char* workbookRels = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+</Relationships>)OHXML";
+
+    const char* sheet1Xml = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1"><v>1</v></c>
+      <c r="B1"><f>SUM(A1:A3)</f></c>
+      <c r="C1"><f>1+2*3</f></c>
+      <c r="D1"><f>IF(1>=1,35,0)</f></c>
+      <c r="E1"><f>CEILING(33/32,1)</f></c>
+      <c r="F1"><f>'Second Sheet'!A1+5</f></c>
+    </row>
+    <row r="2">
+      <c r="A2"><v>2</v></c>
+    </row>
+    <row r="3">
+      <c r="A3"><v>3</v></c>
+    </row>
+  </sheetData>
+</worksheet>)OHXML";
+
+    const char* sheet2Xml = R"OHXML(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1"><v>10</v></c>
+    </row>
+  </sheetData>
+</worksheet>)OHXML";
+
+    const bool ok =
+        writer.WriteFile("[Content_Types].xml", contentTypes) &&
+        writer.WriteFile("_rels/.rels", rootRels) &&
+        writer.WriteFile("xl/workbook.xml", workbookXml) &&
+        writer.WriteFile("xl/_rels/workbook.xml.rels", workbookRels) &&
+        writer.WriteFile("xl/worksheets/sheet1.xml", sheet1Xml) &&
+        writer.WriteFile("xl/worksheets/sheet2.xml", sheet2Xml) &&
+        writer.Close();
+
+    return ok;
+}
+
 // ==================== L2 鏋勯€犺緟鍔?====================
 
 /**
@@ -972,6 +1142,114 @@ static void TestL1_008_MaxCellsTruncation() {
     std::cout << "  閫氳繃" << std::endl;
 }
 
+/**
+ * [EX-UT-L1-009] sharedStrings richText 拼接顺序
+ * 验证 <si><r><t>..</t></r> 的拼接结果按文档顺序输出，而不是反序。
+ */
+static void TestL1_009_SharedStringsRichTextOrder() {
+    std::cout << "[EX-UT-L1-009] sharedStrings richText 拼接顺序..." << std::endl;
+
+    const auto tempDir = GetTempTestDir();
+    const auto src = tempDir / "l1_shared_strings_rich_text.xlsx";
+    OH_REQUIRE(CreateL1SharedStringsRichTextXlsx(src));
+
+    ExcelReadOptions options;
+    options.profile = "semantic_l1";
+    options.include_ranges = {"Sheet1!A1:A1"};
+    options.resolve_shared_strings = true;
+
+    const auto root = AnalyzeWithOptions(src, options);
+    const auto& sheet = root["sheets"][0];
+    OH_REQUIRE(sheet.contains("cells") && sheet["cells"].is_object());
+    const auto& cells = sheet["cells"];
+
+    OH_REQUIRE(cells.contains("A1"));
+    OH_REQUIRE(cells["A1"].value("t", "") == "s");
+    OH_REQUIRE(cells["A1"].value("value", "") == "Hello World");
+
+    std::cout << "  閫氳繃" << std::endl;
+}
+
+/**
+ * [EX-UT-L1-010] 公式单元格无 <v> 缓存值时的诊断标记（未启用求值）
+ */
+static void TestL1_010_FormulaNoCachedValue_FlagsOnly() {
+    std::cout << "[EX-UT-L1-010] 公式单元格无 <v> 缓存值（flags only）..." << std::endl;
+
+    const auto tempDir = GetTempTestDir();
+    const auto src = tempDir / "l1_formula_no_cached.xlsx";
+    OH_REQUIRE(CreateL1FormulaNoCachedValueXlsx(src));
+
+    ExcelReadOptions options;
+    options.profile = "semantic_l1";
+    options.include_ranges = {"S1!A1:F3"};
+    options.resolve_shared_strings = false;
+    options.evaluate_formulas = false;
+
+    const auto root = AnalyzeWithOptions(src, options);
+    OH_REQUIRE(root.contains("workbook") && root["workbook"].is_object());
+    OH_REQUIRE(root["workbook"].contains("feature_flags") && root["workbook"]["feature_flags"].is_object());
+    const auto& flags = root["workbook"]["feature_flags"];
+
+    OH_REQUIRE(flags.value("has_formulas", false) == true);
+    OH_REQUIRE(flags.value("formula_eval_enabled", true) == false);
+    OH_REQUIRE(flags.value("has_formulas_without_cached_values", false) == true);
+    OH_REQUIRE(flags.value("formula_cells_without_cached_value", 0) == 5);
+    OH_REQUIRE(flags.value("formula_cells_evaluated", 123) == 0);
+
+    const auto& sheet = root["sheets"][0];
+    OH_REQUIRE(sheet.value("sheet_name", "") == "S1");
+    OH_REQUIRE(sheet.contains("cells") && sheet["cells"].is_object());
+    const auto& cells = sheet["cells"];
+
+    for (const char* addr : {"B1", "C1", "D1", "E1", "F1"}) {
+        OH_REQUIRE(cells.contains(addr));
+        OH_REQUIRE(cells[addr].contains("f"));
+        OH_REQUIRE(!cells[addr].contains("v"));
+        OH_REQUIRE(!cells[addr].contains("value"));
+    }
+
+    std::cout << "  閫氳繃" << std::endl;
+}
+
+/**
+ * [EX-UT-L1-011] 公式单元格无 <v> 缓存值时仍能得到结果（启用求值）
+ */
+static void TestL1_011_FormulaNoCachedValue_Evaluated() {
+    std::cout << "[EX-UT-L1-011] 公式单元格无 <v> 缓存值（evaluate）..." << std::endl;
+
+    const auto tempDir = GetTempTestDir();
+    const auto src = tempDir / "l1_formula_no_cached.xlsx";
+    OH_REQUIRE(CreateL1FormulaNoCachedValueXlsx(src));
+
+    ExcelReadOptions options;
+    options.profile = "semantic_l1";
+    options.include_ranges = {"S1!A1:F3"};
+    options.resolve_shared_strings = false;
+    options.evaluate_formulas = true;
+
+    const auto root = AnalyzeWithOptions(src, options);
+    OH_REQUIRE(root.contains("workbook") && root["workbook"].is_object());
+    const auto& flags = root["workbook"]["feature_flags"];
+
+    OH_REQUIRE(flags.value("formula_eval_enabled", false) == true);
+    OH_REQUIRE(flags.value("has_formulas_without_cached_values", false) == true);
+    OH_REQUIRE(flags.value("formula_cells_without_cached_value", 0) == 5);
+    OH_REQUIRE(flags.value("formula_cells_evaluated", 0) == 5);
+    OH_REQUIRE(flags.value("formula_cells_eval_errors", 0) == 0);
+
+    const auto& sheet = root["sheets"][0];
+    const auto& cells = sheet["cells"];
+
+    OH_REQUIRE(cells["B1"].value("value", -1.0) == 6.0);   // SUM(1,2,3)
+    OH_REQUIRE(cells["C1"].value("value", -1.0) == 7.0);   // 1+2*3
+    OH_REQUIRE(cells["D1"].value("value", -1.0) == 35.0);  // IF(1>=1,35,0)
+    OH_REQUIRE(cells["E1"].value("value", -1.0) == 2.0);   // CEILING(33/32,1)
+    OH_REQUIRE(cells["F1"].value("value", -1.0) == 15.0);  // 'Second Sheet'!A1+5, A1=10
+
+    std::cout << "  閫氳繃" << std::endl;
+}
+
 // ================================================================
 //  L2锛堣鍒欒涔夛級娴嬭瘯
 // ================================================================
@@ -1674,6 +1952,9 @@ int main() {
         TestL1_006_StyleIndex();
         TestL1_007_SharedStringDedup();
         TestL1_008_MaxCellsTruncation();
+        TestL1_009_SharedStringsRichTextOrder();
+        TestL1_010_FormulaNoCachedValue_FlagsOnly();
+        TestL1_011_FormulaNoCachedValue_Evaluated();
 
         // L2 瑙勫垯璇箟
         TestL2_001_DataValidationRange();
@@ -1710,7 +1991,7 @@ int main() {
         TestErr_005_SemanticProfileField();
 
         std::cout << "\n========================================" << std::endl;
-        std::cout << "  鍏ㄩ儴 " << 32 << " 椤瑰崟鍏冩祴璇曢€氳繃!" << std::endl;
+        std::cout << "  鍏ㄩ儴 " << 34 << " 椤瑰崟鍏冩祴璇曢€氳繃!" << std::endl;
         std::cout << "========================================" << std::endl;
         return 0;
     } catch (const std::exception& ex) {

@@ -1,0 +1,264 @@
+﻿{
+  "OldCount": 69,
+  "NewCount": 69,
+  "Mismatches": [
+    {
+      "Field": "AssemblyTotalLT_改造",
+      "OldValue": 0.3,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "AssemblyTotalLT_新制",
+      "OldValue": 0.3,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "AssemblyTotalMP_改造",
+      "OldValue": 0.3,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "AssemblyTotalMP_新制",
+      "OldValue": 0.3,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "AssemblyTotal_改造",
+      "OldValue": 3.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "AssemblyTotal_新制",
+      "OldValue": 3.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "CommissioningTotalLT_改造",
+      "OldValue": 4.83,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "CommissioningTotalLT_新制",
+      "OldValue": 4.83,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "CommissioningTotalMP_改造",
+      "OldValue": 4.83,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "CommissioningTotalMP_新制",
+      "OldValue": 4.83,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "CommissioningTotal_改造",
+      "OldValue": 48.34,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "CommissioningTotal_新制",
+      "OldValue": 48.34,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "DesignTotalLT_改造",
+      "OldValue": 236.94,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "DesignTotalLT_新制",
+      "OldValue": 237.16,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "DesignTotalMP_改造",
+      "OldValue": 236.94,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "DesignTotalMP_新制",
+      "OldValue": 237.16,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "DesignTotal_改造",
+      "OldValue": 2369.39,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "DesignTotal_新制",
+      "OldValue": 2371.56,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlAssyL2_改造",
+      "OldValue": 1.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlAssyL2_新制",
+      "OldValue": 1.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlAssyL3_改造",
+      "OldValue": 2.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlAssyL3_新制",
+      "OldValue": 2.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlAssyMH_改造",
+      "OldValue": 3.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlAssyMH_新制",
+      "OldValue": 3.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlCommL3_改造",
+      "OldValue": 2.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlCommL3_新制",
+      "OldValue": 2.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlCommMH_改造",
+      "OldValue": 2.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlCommMH_新制",
+      "OldValue": 2.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlDesE3_改造",
+      "OldValue": 29.83,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlDesE3_新制",
+      "OldValue": 32.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlDesMH_改造",
+      "OldValue": 29.83,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "ElecCtrlDesMH_新制",
+      "OldValue": 32.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "MechCommL1",
+      "OldValue": 2.17,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "MechCommL2",
+      "OldValue": 40.17,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "MechCommMH",
+      "OldValue": 42.34,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "MechDesE2",
+      "OldValue": 2327.6,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "MechDesE3",
+      "OldValue": 1.96,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "MechDesMH",
+      "OldValue": 2329.56,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "TotalManHours_改造",
+      "OldValue": 2420.73,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "TotalManHours_新制",
+      "OldValue": 2422.9,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "TotalWorkforce_改造",
+      "OldValue": 242.07,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "TotalWorkforce_新制",
+      "OldValue": 242.29,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "VisCommL3_改造",
+      "OldValue": 4.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "VisCommL3_新制",
+      "OldValue": 4.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "VisCommMH_改造",
+      "OldValue": 4.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "VisCommMH_新制",
+      "OldValue": 4.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "VisDesE3_改造",
+      "OldValue": 10.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "VisDesE3_新制",
+      "OldValue": 10.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "VisDesMH_改造",
+      "OldValue": 10.0,
+      "NewValue": 0.0
+    },
+    {
+      "Field": "VisDesMH_新制",
+      "OldValue": 10.0,
+      "NewValue": 0.0
+    }
+  ],
+  "MissingInNew": [],
+  "ExtraInNew": [],
+  "Diagnostics": [
+    "canonical JSON: E26 has formula but no cached value (keys: f,s). f='設計開發段-01-V1.6'!M12+'設計開發段-01-V1.6'!M16+'設計開發段-01-V1.6'!M20+'設計開發段-01-V1.6'!M24+'設計開發段-01-V1.6'!M35+'設計開發段-01-V1.6'!M41",
+    "canonical JSON: E27 has formula but no cached value (keys: f,s). f='設計開發段-01-V1.6'!N29+'設計開發段-01-V1.6'!N41",
+    "canonical JSON: E38 has formula but no cached value (keys: f,s). f='設計開發段-01-V1.6'!M54",
+    "canonical JSON: E40 has formula but no cached value (keys: f,s). f='設計開發段-01-V1.6'!M57"
+  ]
+}

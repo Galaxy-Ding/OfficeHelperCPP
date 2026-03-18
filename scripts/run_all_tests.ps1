@@ -2,7 +2,7 @@ param(
     [ValidateSet('Debug', 'Release', 'RelWithDebInfo', 'MinSizeRel')]
     [string]$Config = 'Debug',
 
-    # CMake build folder under OfficeHelperCpp/ (default: OfficeHelperCpp/build_codex)
+    # CMake build folder under OfficeHelperCpp/ (default: auto-detect common out/build/* folders)
     [string]$BuildDir = '',
 
     # Where to write report + logs (default: docs/all-test)
@@ -20,6 +20,22 @@ $ErrorActionPreference = 'Stop'
 function Resolve-RepoRoot {
     $root = Resolve-Path (Join-Path $PSScriptRoot '..')
     return $root.Path
+}
+
+function Resolve-DefaultBuildDir([string]$repoRoot) {
+    $candidates = @(
+        (Join-Path $repoRoot 'OfficeHelperCpp\\out\\build\\codex-vs2022'),
+        (Join-Path $repoRoot 'OfficeHelperCpp\\out\\build\\x64-Release'),
+        (Join-Path $repoRoot 'OfficeHelperCpp\\build_codex'),
+        (Join-Path $repoRoot 'OfficeHelperCpp\\build')
+    )
+    foreach ($p in $candidates) {
+        if (Test-Path -LiteralPath (Join-Path $p 'CMakeCache.txt')) { return $p }
+    }
+    foreach ($p in $candidates) {
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+    return $candidates[0]
 }
 
 function Ensure-Dir([string]$Path) {
@@ -50,7 +66,7 @@ function Guess-FailedCaseId([string[]]$Lines) {
 $repoRoot = Resolve-RepoRoot
 
 if ([string]::IsNullOrWhiteSpace($BuildDir)) {
-    $BuildDir = Join-Path $repoRoot 'OfficeHelperCpp\build_codex'
+    $BuildDir = Resolve-DefaultBuildDir $repoRoot
 }
 if ([string]::IsNullOrWhiteSpace($ReportRoot)) {
     $ReportRoot = Join-Path $repoRoot 'docs\all-test'
@@ -76,9 +92,18 @@ if (-not (Test-Path -LiteralPath $binDir)) {
 }
 
 # Make vcpkg runtime DLLs discoverable even if post-build copy didn't happen for some targets.
-$dllDir = Join-Path $repoRoot 'OfficeHelperCpp\vcpkg_installed\x64-windows\bin'
-if (Test-Path -LiteralPath $dllDir) {
-    $env:PATH = "$dllDir;$env:PATH"
+# Debug builds typically depend on DLLs from vcpkg's debug/bin.
+$dllDirs = @()
+$dllReleaseDir = Join-Path $repoRoot 'OfficeHelperCpp\vcpkg_installed\x64-windows\bin'
+$dllDebugDir = Join-Path $repoRoot 'OfficeHelperCpp\vcpkg_installed\x64-windows\debug\bin'
+if ($Config -eq 'Debug' -and (Test-Path -LiteralPath $dllDebugDir)) {
+    $dllDirs += $dllDebugDir
+}
+if (Test-Path -LiteralPath $dllReleaseDir) {
+    $dllDirs += $dllReleaseDir
+}
+if ($dllDirs.Count -gt 0) {
+    $env:PATH = (($dllDirs -join ';') + ';' + $env:PATH)
 }
 
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -96,6 +121,9 @@ $exeNames = @(
     'OfficeHelperCppTest_ZipArchive.exe',
     'OfficeHelperCppTest_LineCoordinates.exe',
     'OfficeHelperCppTest_FontResolver.exe',
+    'OfficeHelperCppTest_CliFunctional.exe',
+    'OfficeHelperCppTest_CompatibilitySamples.exe',
+    'OfficeHelperCppTest_PerformanceSmoke.exe',
 
     'OfficeHelperCppTest_ExcelJsonRead.exe',
     'OfficeHelperCppTest_ExcelJsonV0Roundtrip.exe',
@@ -105,6 +133,7 @@ $exeNames = @(
     'OfficeHelperCppTest_ExcelJsonIntegration.exe',
 
     'OfficeHelperCppTest_WordRoundTrip.exe',
+    'OfficeHelperCppTest_SecurityGuards.exe',
     'OfficeHelperCppTest_OfficeDocumentApi.exe',
 
     'OfficeHelperCppTest_PptxRoundTrip.exe',
@@ -122,6 +151,10 @@ $categoryByExe = @{
     'OfficeHelperCppIntegrationTests.exe' = 'Integration'
     'OfficeHelperCppTest_ExcelJsonIntegration.exe' = 'Integration'
     'OfficeHelperCppTest_FontResolver.exe' = 'Integration'
+    'OfficeHelperCppTest_CliFunctional.exe' = 'Functional/CLI'
+    'OfficeHelperCppTest_CompatibilitySamples.exe' = 'Integration'
+    'OfficeHelperCppTest_PerformanceSmoke.exe' = 'Performance'
+    'OfficeHelperCppTest_SecurityGuards.exe' = 'Security'
 }
 
 $results = @()
